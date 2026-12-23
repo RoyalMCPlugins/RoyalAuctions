@@ -1,11 +1,20 @@
 package com.mystipixel.royalauctions.category;
 
+import io.papermc.paper.datacomponent.DataComponentTypes;
+import net.kyori.adventure.key.Key;
 import org.bukkit.Material;
+import org.bukkit.inventory.ItemStack;
 
-/** Built-in material group tests used by the {@code tags} match rule. */
+/** Built-in material group tests and item reads used by the match rules. */
 public final class Materials {
 
     private Materials() {
+    }
+
+    /** The namespace of the item's {@code item_model} component, or null when it has none. */
+    static String itemModelNamespace(ItemStack item) {
+        Key model = item.getData(DataComponentTypes.ITEM_MODEL);
+        return model == null ? null : model.namespace();
     }
 
     public static boolean isArmor(Material m) {

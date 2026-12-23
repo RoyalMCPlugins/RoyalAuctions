@@ -16,6 +16,8 @@ import java.util.Set;
  *   <li>{@code items:}: exact pins ({@code ecoitems:brazen_sword}, {@code minecraft:trident}), checked
  *       across all categories first and winning regardless of priority.</li>
  *   <li>{@code eco-namespaces:}: a whole eco plugin ({@code talismans}).</li>
+ *   <li>{@code item-model-namespaces:}: every item whose {@code item_model} component is in that
+ *       namespace ({@code myserver:ruby}), so the custom items of a resource pack or another plugin.</li>
  *   <li>{@code materials}, {@code material-suffixes}, {@code material-prefixes}, {@code tags}: the
  *       base material, which is only a guess for custom items.</li>
  *   <li>{@code any: true}: the catch-all.</li>
@@ -29,16 +31,19 @@ public final class MatchRule {
 
     private final Set<String> pins;          // canonical keys: "namespace:id"
     private final Set<String> ecoNamespaces;
+    private final Set<String> itemModelNamespaces;
     private final Set<Material> materials;
     private final List<String> suffixes;
     private final List<String> prefixes;
     private final Set<Tag> tags;
     private final boolean any;
 
-    private MatchRule(Set<String> pins, Set<String> ecoNamespaces, Set<Material> materials,
-                      List<String> suffixes, List<String> prefixes, Set<Tag> tags, boolean any) {
+    private MatchRule(Set<String> pins, Set<String> ecoNamespaces, Set<String> itemModelNamespaces,
+                      Set<Material> materials, List<String> suffixes, List<String> prefixes, Set<Tag> tags,
+                      boolean any) {
         this.pins = pins;
         this.ecoNamespaces = ecoNamespaces;
+        this.itemModelNamespaces = itemModelNamespaces;
         this.materials = materials;
         this.suffixes = suffixes;
         this.prefixes = prefixes;
@@ -49,7 +54,7 @@ public final class MatchRule {
     /** Parses a {@code match:} section; unknown materials and tags go to {@code warn}. */
     public static MatchRule fromConfig(ConfigurationSection section, java.util.function.Consumer<String> warn) {
         if (section == null) {
-            return new MatchRule(Set.of(), Set.of(), Set.of(), List.of(), List.of(),
+            return new MatchRule(Set.of(), Set.of(), Set.of(), Set.of(), List.of(), List.of(),
                     EnumSet.noneOf(Tag.class), false);
         }
 
@@ -67,6 +72,11 @@ public final class MatchRule {
         Set<String> namespaces = new HashSet<>();
         for (String s : section.getStringList("eco-namespaces")) {
             namespaces.add(s.toLowerCase(Locale.ROOT));
+        }
+
+        Set<String> itemModelNamespaces = new HashSet<>();
+        for (String s : section.getStringList("item-model-namespaces")) {
+            itemModelNamespaces.add(s.toLowerCase(Locale.ROOT));
         }
 
         Set<Material> mats = new HashSet<>();
@@ -94,7 +104,7 @@ public final class MatchRule {
         }
 
         boolean any = section.getBoolean("any", false);
-        return new MatchRule(pins, namespaces, mats, suffixes, prefixes, tags, any);
+        return new MatchRule(pins, namespaces, itemModelNamespaces, mats, suffixes, prefixes, tags, any);
     }
 
     // Vanilla materials become minecraft:<material>; other namespaces are eco ids, kept verbatim.
@@ -126,6 +136,12 @@ public final class MatchRule {
     public String reason(ItemStack item, String ecoNamespace) {
         if (ecoNamespace != null && ecoNamespaces.contains(ecoNamespace)) {
             return "eco-namespace '" + ecoNamespace + "'";
+        }
+        if (!itemModelNamespaces.isEmpty()) {
+            String modelNamespace = Materials.itemModelNamespace(item);
+            if (modelNamespace != null && itemModelNamespaces.contains(modelNamespace)) {
+                return "item-model-namespace '" + modelNamespace + "'";
+            }
         }
         Material mat = item.getType();
         if (materials.contains(mat)) {
