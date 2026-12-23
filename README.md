@@ -4,9 +4,9 @@ A Hypixel-style Auction House for Paper, built to work properly with the **eco s
 (EcoItems, EcoArmor, Talismans, Reforges, EcoPets, EcoScrolls, StatTrackers) — and to work
 just as well on a server that has none of them.
 
-Part of a suite with [RoyalBank](https://github.com/joogiebear/RoyalBank),
-[RoyalBazaar](https://github.com/joogiebear/RoyalBazaar) and
-[EconGuard](https://github.com/joogiebear/EconGuard).
+Part of a suite with [RoyalBank](https://github.com/RoyalMCPlugins/RoyalBank),
+[RoyalBazaar](https://github.com/RoyalMCPlugins/RoyalBazaar) and
+[EconGuard](https://github.com/RoyalMCPlugins/EconGuard).
 
 ---
 
