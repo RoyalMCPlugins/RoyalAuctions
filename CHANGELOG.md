@@ -1,3 +1,11 @@
+## 2026.52.0 - 2026-12-23
+
+### Features
+- match categories by the namespace of an item's item_model (#68) (`d359245`)
+
+### Other
+- Strip tool attribution footers from PRs and comments (#66) (`518c920`)
+
 ## 2026.50.4 - 2026-12-11
 
 ### Features
