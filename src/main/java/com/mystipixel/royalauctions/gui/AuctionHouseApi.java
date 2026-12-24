@@ -91,6 +91,11 @@ public final class AuctionHouseApi implements AuctionHouse {
     }
 
     @Override
+    public double saleTax(Player seller, String currency, double price) {
+        return menus.service().saleTax(seller, currency, price);
+    }
+
+    @Override
     public int listingLimit(Player seller) {
         return menus.service().listingLimit(seller);
     }
@@ -163,12 +168,23 @@ public final class AuctionHouseApi implements AuctionHouse {
 
     @Override
     public void buy(Player buyer, AuctionListing shown, Runnable done) {
+        if (unreadable(buyer, own(shown), done)) return;
         menus.service().purchase(buyer, own(shown), done);
     }
 
     @Override
     public void bid(Player bidder, AuctionListing shown, double amount, Runnable done) {
+        if (unreadable(bidder, own(shown), done)) return;
         menus.service().placeBid(bidder, own(shown), amount, done);
+    }
+
+    // The chest menus never offer these; another plugin's menu might. The buyer would pay for an item
+    // they can't claim.
+    private boolean unreadable(Player player, Listing listing, Runnable done) {
+        if (menus.readable(listing)) return false;
+        menus.messages().send(player, "exchange.unreadable");
+        done.run();
+        return true;
     }
 
     @Override

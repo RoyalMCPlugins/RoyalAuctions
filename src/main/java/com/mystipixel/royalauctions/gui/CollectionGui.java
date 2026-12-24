@@ -65,12 +65,14 @@ public final class CollectionGui extends AuctionGui {
         for (int i = 0; i < perPage && from + i < items.size(); i++) {
             int slot = slots.get(i);
             CollectionItem ci = items.get(from + i);
-            ItemStack icon = GuiUtil.appendLore(ci.item(), List.of(
+            boolean readable = manager.readable(ci);
+            ItemStack icon = GuiUtil.appendLore(manager.collectionItem(ci), List.of(
                     "",
                     manager.t("collection-reason", "reason", prettyReason(ci.reason())),
-                    manager.t("click-claim")));
+                    manager.t(readable ? "click-claim" : "unreadable.cannot-claim")));
             inventory.setItem(slot, icon);
-            slotToItem.put(slot, ci);
+            // one unreadable item no longer stops the menu; it stays put until staff fix it
+            if (readable) slotToItem.put(slot, ci);
         }
     }
 
@@ -110,6 +112,12 @@ public final class CollectionGui extends AuctionGui {
                 if (!claiming && manager.config().manualEarnings()) {
                     claiming = true;
                     manager.service().claimEarnings(player, () -> manager.openCollection(player, page));
+                }
+            }
+            case CLAIM_ALL -> {
+                if (!claiming && !items.isEmpty()) {
+                    claiming = true;
+                    manager.service().claimAll(player, () -> manager.openCollection(player, page));
                 }
             }
             case OPEN_HUB -> manager.openHub(player);

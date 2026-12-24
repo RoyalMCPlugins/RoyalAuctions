@@ -1,6 +1,7 @@
 package com.mystipixel.royalauctions.data;
 
 import com.mystipixel.royalauctions.api.AuctionCurrency;
+import com.mystipixel.royalauctions.currency.Amounts;
 import com.mystipixel.royalcommon.storage.Dialect;
 import com.mystipixel.royalcommon.storage.TxRunner;
 
@@ -23,8 +24,8 @@ public final class AuctionTransactions {
                             UUID player, String playerName, double amount, long expiry,
                             long created, long updated, String worker, String note, String currency) { }
     public record Reservation(Operation operation, Listing listing, CollectionItem item) { }
-    // itemData: the sold item, Base64, decoded only for a receipt
-    public record PaymentContext(UUID buyer, String itemName, String itemData, boolean auction) { }
+    // itemData: the sold item, Base64, decoded only for a receipt. tax: already taken from the payout
+    public record PaymentContext(UUID buyer, String itemName, String itemData, boolean auction, double tax) { }
     public static final class Rejected extends SQLException {
         /** Key under {@code exchange.reasons.} in messages.yml; values fill its placeholders. */
         public final String key;
@@ -33,6 +34,13 @@ public final class AuctionTransactions {
     }
     private final DataSource source;
     private final TxRunner runner;
+    // listings.manual-earnings-collection: a sale whose money waits in the collection queues a
+    // SOLD_WAITING notice when it settles, since no payout runs to announce it
+    private volatile java.util.function.BooleanSupplier announceHeldSales = () -> false;
+    /** Reads {@code listings.manual-earnings-collection}, so a reload applies to the next sale. */
+    public void announceHeldSales(java.util.function.BooleanSupplier setting) { announceHeldSales = setting; }
+    /** Payout {@code expiry} marking a sale already announced to the seller when it settled. */
+    static final long ANNOUNCED = 1;
     public AuctionTransactions(TxRunner runner) { this.runner = runner; this.source = runner.dataSource(); }
 
     /** Checks the tables are transactional; they are created by the schema migration. */
@@ -121,10 +129,10 @@ public final class AuctionTransactions {
     }
     public PaymentContext paymentContext(UUID listingId) throws SQLException {
         try (Connection c = source.getConnection(); PreparedStatement ps = statement(c,
-                "SELECT buyer_id,display_name,item_data,type FROM ra_listings WHERE id=?", listingId); ResultSet rs = ps.executeQuery()) {
+                "SELECT buyer_id,display_name,item_data,type,tax_paid FROM ra_listings WHERE id=?", listingId); ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) throw new Rejected("payment-listing-gone");
             return new PaymentContext(uuid(rs.getString("buyer_id")), rs.getString("display_name"),
-                    rs.getString("item_data"), "AUCTION".equals(rs.getString("type")));
+                    rs.getString("item_data"), "AUCTION".equals(rs.getString("type")), rs.getDouble("tax_paid"));
         }
     }
     private static Operation get(Connection c, UUID id) throws SQLException {
@@ -167,7 +175,8 @@ public final class AuctionTransactions {
             lock(c, "listing/" + listingId, id);
             Listing l = listing(c, listingId);
             long now = System.currentTimeMillis();
-            if (l.status() != ListingStatus.ACTIVE || !l.isAuction() || l.expiresAt() <= now || l.sellerId().equals(player))
+            if (l.status() == ListingStatus.ACTIVE && l.isAuction() && l.expiresAt() <= now) throw new Rejected("ended");
+            if (l.status() != ListingStatus.ACTIVE || !l.isAuction() || l.sellerId().equals(player))
                 throw new Rejected("bid-closed");
             double minimum = l.nextMinBid(increment.applyAsDouble(l.currentBid()));
             if (!Double.isFinite(minimum) || amount < minimum || (l.hasBids() && amount <= l.currentBid()))
@@ -185,6 +194,9 @@ public final class AuctionTransactions {
             lock(c, "listing/" + listingId, id);
             Listing l = listing(c, listingId);
             validMoney(l.price(), false);
+            // ended but not swept yet: say so rather than that the price changed
+            if (l.status() == ListingStatus.ACTIVE && !l.isAuction() && l.expiresAt() <= System.currentTimeMillis())
+                throw new Rejected("ended");
             if (l.status() != ListingStatus.ACTIVE || l.isAuction() || l.expiresAt() <= System.currentTimeMillis()
                     || l.sellerId().equals(player) || Double.compare(expectedPrice, l.price()) != 0)
                 throw new Rejected("price-changed");
@@ -213,6 +225,10 @@ public final class AuctionTransactions {
         });
     }
     public Reservation reserveCreate(Listing l, UUID collection, double fee, int limit, String worker) throws SQLException {
+        return reserveCreate(l, collection, fee, limit, worker, null);
+    }
+    /** {@code tax}: the sale tax terms stored with the listing, or null for an untaxed one. */
+    public Reservation reserveCreate(Listing l, UUID collection, double fee, int limit, String worker, TaxTerms tax) throws SQLException {
         validMoney(l.price(), false); validMoney(fee, true);
         if (l.expiresAt() <= System.currentTimeMillis()) throw new Rejected("invalid-duration");
         Operation o = prepared(UUID.randomUUID(), Kind.CREATE, l.id(), collection, l.sellerId(), l.sellerName(), fee, 0, worker, l.currency());
@@ -229,6 +245,8 @@ public final class AuctionTransactions {
                 }
             }
             AuctionDatabase.insertListing(c, l, ListingStatus.DRAFT);
+            if (tax != null) update(c, "UPDATE ra_listings SET tax_rate=?,tax_minimum=?,tax_multiplier=?,tax_scale=? WHERE id=?",
+                    tax.rate(), tax.minimum(), tax.multiplier(), tax.scale(), l.id());
             insert(c, o);
             return new Reservation(o, l, ci);
         });
@@ -280,7 +298,7 @@ public final class AuctionTransactions {
     public boolean finish(UUID id) throws SQLException {
         return transaction(c -> finish(c, id));
     }
-    private static boolean finish(Connection c, UUID id) throws SQLException {
+    private boolean finish(Connection c, UUID id) throws SQLException {
         // Acquire the write lock before reading, including on SQLite and MySQL REPEATABLE READ.
         int changed = update(c, "UPDATE ra_operations SET updated_at=updated_at+1 WHERE id=? AND state IN ('APPLIED','FAILED')", id);
         if (changed == 0) return false;
@@ -295,8 +313,8 @@ public final class AuctionTransactions {
         } else switch (o.kind) {
             case BID -> {
                 Listing l = listing(c, o.listing);
-                update(c, "UPDATE ra_listings SET current_bid=?,top_bidder_id=?,top_bidder_name=?,bid_count=bid_count+1,expires_at=? WHERE id=?",
-                        o.amount, o.player, o.playerName, o.expiry, o.listing);
+                update(c, "UPDATE ra_listings SET current_bid=?,top_bidder_id=?,top_bidder_name=?,bid_count=bid_count+1,expires_at=?,sort_price=? WHERE id=?",
+                        o.amount, o.player, o.playerName, o.expiry, Math.max(o.amount, l.price()), o.listing);
                 update(c, "INSERT INTO ra_bids(listing_id,bidder_id,bidder_name,amount,created_at) VALUES (?,?,?,?,?)",
                         o.listing, o.player, o.playerName, o.amount, o.created);
                 if (l.hasBids()) payout(c, key("refund/" + o.id), l, l.topBidderId(), l.topBidderName(), l.currentBid(), "OUTBID");
@@ -308,8 +326,11 @@ public final class AuctionTransactions {
             }
             case CLAIM -> update(c, "DELETE FROM ra_collection WHERE id=? AND owner_id=?", o.collection, o.player);
             case PAYOUT -> {
-                Listing l = listing(c, o.listing);
-                event(c, o.player, o.note, l.displayName(), o.amount, o.currency);
+                // a held sale was announced as SOLD_WAITING when it settled; collecting it is not news
+                if (!(o.expiry == ANNOUNCED && OfflineEvent.SOLD.equals(o.note))) {
+                    Listing l = listing(c, o.listing);
+                    event(c, o.player, o.note, l.displayName(), o.amount, o.currency);
+                }
             }
             case CAPTURE -> { /* The captured item is now available in collection. */ }
         }
@@ -322,16 +343,36 @@ public final class AuctionTransactions {
                 player, type, name, amount, System.currentTimeMillis(), currency);
     }
     private static void payout(Connection c, UUID id, Listing l, UUID player, String name, double amount, String reason) throws SQLException {
+        payout(c, id, l, player, name, amount, reason, 0);
+    }
+    private static void payout(Connection c, UUID id, Listing l, UUID player, String name, double amount, String reason,
+                               long expiry) throws SQLException {
         validMoney(amount, true);
         if (amount == 0) return;
         insert(c, new Operation(id, Kind.PAYOUT, State.READY, l.id(), null, player, name,
-                amount, 0, System.currentTimeMillis(), 0, null, reason, l.currency()));
+                amount, expiry, System.currentTimeMillis(), 0, null, reason, l.currency()));
     }
-    private static void settle(Connection c, Listing l, UUID buyer, String name, double price) throws SQLException {
-        update(c, "UPDATE ra_listings SET status='SOLD',buyer_id=?,sold_at=? WHERE id=?", buyer, System.currentTimeMillis(), l.id());
+    private void settle(Connection c, Listing l, UUID buyer, String name, double price) throws SQLException {
+        double tax = taxTerms(c, l.id()).map(t -> t.taxOn(price)).orElse(0.0);
+        update(c, "UPDATE ra_listings SET status='SOLD',buyer_id=?,sold_at=?,tax_paid=? WHERE id=?",
+                buyer, System.currentTimeMillis(), tax, l.id());
         addItem(c, key("settlement/" + l.id()), buyer, l.itemData(), CollectionItem.Reason.PURCHASE, System.currentTimeMillis());
-        payout(c, key("sale/" + l.id()), l, l.sellerId(), l.sellerName(), price, "SOLD");
+        boolean held = announceHeldSales.getAsBoolean();
+        // the seller is paid the price less the tax; the tax leaves the economy
+        double earned = Math.max(0, Amounts.sum(price, -tax));
+        payout(c, key("sale/" + l.id()), l, l.sellerId(), l.sellerName(), earned, OfflineEvent.SOLD, held ? ANNOUNCED : 0);
+        if (held && earned > 0) event(c, l.sellerId(), OfflineEvent.SOLD_WAITING, l.displayName(), earned, l.currency());
         if (l.isAuction()) event(c, buyer, "WON", l.displayName(), price, l.currency());
+    }
+
+    private static Optional<TaxTerms> taxTerms(Connection c, UUID listing) throws SQLException {
+        try (PreparedStatement ps = statement(c, "SELECT tax_rate,tax_minimum,tax_multiplier,tax_scale FROM ra_listings WHERE id=?", listing);
+             ResultSet rs = ps.executeQuery()) {
+            if (!rs.next()) return Optional.empty();
+            double rate = rs.getDouble(1);
+            if (rs.wasNull()) return Optional.empty();
+            return Optional.of(new TaxTerms(rate, rs.getDouble(2), rs.getDouble(3), rs.getInt(4)));
+        }
     }
 
     /** Ignore the sweep's snapshot; lock and re-read both the deadline and funded bid state. */
@@ -360,6 +401,26 @@ public final class AuctionTransactions {
         });
     }
 
+    /**
+     * Staff take an active listing down: the leading bid goes back to its bidder, and the item to the seller's
+     * collection when {@code giveBack}, else nowhere. The seller is told either way.
+     *
+     * @return the listing as it was
+     */
+    public Listing remove(UUID listingId, boolean giveBack) throws SQLException {
+        return transaction(c -> {
+            UUID id = UUID.randomUUID(); lock(c, "listing/" + listingId, id);
+            Listing l = listing(c, listingId);
+            if (l.status() != ListingStatus.ACTIVE) throw new Rejected("listing-gone");
+            update(c, "UPDATE ra_listings SET status='CANCELLED' WHERE id=?", l.id());
+            if (l.isAuction() && l.hasBids())
+                payout(c, key("removed/" + l.id()), l, l.topBidderId(), l.topBidderName(), l.currentBid(), OfflineEvent.REFUND);
+            if (giveBack) addItem(c, key("settlement/" + l.id()), l.sellerId(), l.itemData(), CollectionItem.Reason.CANCELLED, System.currentTimeMillis());
+            event(c, l.sellerId(), giveBack ? OfflineEvent.REMOVED : OfflineEvent.DELETED, l.displayName(), 0, l.currency());
+            release(c, id); return l;
+        });
+    }
+
     public List<Operation> pending(int limit) throws SQLException {
         return pending(limit, 0);
     }
@@ -368,7 +429,8 @@ public final class AuctionTransactions {
                 // Listed explicitly rather than state<>'DONE', so the (state,...) index skips the
                 // ever-growing history of finished operations instead of scanning it.
                 "SELECT * FROM ra_operations WHERE state IN ('PREPARED','APPLYING','APPLIED','FAILED','READY') "
-                        + "ORDER BY created_at,id LIMIT ? OFFSET ?", limit, offset); ResultSet rs = ps.executeQuery()) {
+                        // payouts merely waiting for their owner come after what staff may have to resolve
+                        + "ORDER BY CASE WHEN state='READY' THEN 1 ELSE 0 END,created_at,id LIMIT ? OFFSET ?", limit, offset); ResultSet rs = ps.executeQuery()) {
             List<Operation> out = new ArrayList<>(); while (rs.next()) out.add(operation(rs)); return out;
         }
     }
@@ -402,18 +464,32 @@ public final class AuctionTransactions {
     }
     /** {@code holdSales}: leave READY sale payouts for their seller to collect (see {@link #unclaimedEarnings}). */
     public List<Operation> recoverable(int limit, boolean holdSales) throws SQLException {
+        return recoverable(limit, holdSales, null);
+    }
+    /** {@code payable}: leave READY payouts to anyone else alone; null for no such limit. */
+    public List<Operation> recoverable(int limit, boolean holdSales, Collection<UUID> payable) throws SQLException {
         long now = System.currentTimeMillis(), ready = now - RETRY_DELAY_MILLIS, prepared = now - 120_000;
         // One index range per branch. READY rows are all payouts, so the ranges either side of 'SOLD'
         // skip the held sales without reading them.
-        String readyBranch = holdSales
-                ? "SELECT * FROM ra_operations WHERE state='READY' AND note<'SOLD' AND updated_at<? UNION ALL "
-                + "SELECT * FROM ra_operations WHERE state='READY' AND note>'SOLD' AND updated_at<?"
-                : "SELECT * FROM ra_operations WHERE state='READY' AND updated_at<?";
-        Object[] args = holdSales ? new Object[] {now, prepared, ready, ready, limit} : new Object[] {now, prepared, ready, limit};
+        String to = payable == null ? "" : payable.isEmpty() ? " AND 1=0"
+                : " AND player_id IN (" + String.join(",", Collections.nCopies(payable.size(), "?")) + ")";
+        List<Object> args = new ArrayList<>(List.of(now, prepared));
+        String readyBranch;
+        if (holdSales) {
+            readyBranch = "SELECT * FROM ra_operations WHERE state='READY' AND note<'SOLD' AND updated_at<?" + to + " UNION ALL "
+                    + "SELECT * FROM ra_operations WHERE state='READY' AND note>'SOLD' AND updated_at<?" + to;
+            args.add(ready);
+            if (payable != null) args.addAll(payable);
+        } else {
+            readyBranch = "SELECT * FROM ra_operations WHERE state='READY' AND updated_at<?" + to;
+        }
+        args.add(ready);
+        if (payable != null) args.addAll(payable);
+        args.add(limit);
         try (Connection c = source.getConnection(); PreparedStatement ps = statement(c,
                 "SELECT * FROM ra_operations WHERE state IN ('APPLIED','FAILED') AND updated_at<=? UNION ALL "
                         + "SELECT * FROM ra_operations WHERE state='PREPARED' AND updated_at<? UNION ALL "
-                        + readyBranch + " ORDER BY updated_at,id LIMIT ?", args); ResultSet rs = ps.executeQuery()) {
+                        + readyBranch + " ORDER BY updated_at,id LIMIT ?", args.toArray()); ResultSet rs = ps.executeQuery()) {
             List<Operation> out = new ArrayList<>(); while (rs.next()) out.add(operation(rs)); return out;
         }
     }

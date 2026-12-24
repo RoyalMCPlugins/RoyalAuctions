@@ -39,8 +39,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
+import com.mystipixel.royalauctions.hooks.SkyblockProfiles;
+import com.mystipixel.royalcommon.hooks.MayorsModifiers;
+import com.mystipixel.royalcommon.hooks.SkyblockSave;
+import com.mystipixel.royalcommon.config.BadYamlException;
+import com.mystipixel.royalcommon.config.ConfigFile;
+import com.mystipixel.royalcommon.util.Startup;
 import org.bstats.bukkit.Metrics;
 import org.bstats.charts.SimplePie;
+import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -78,12 +85,32 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
     private AuctionPlaceholderExpansion placeholderExpansion;
     private boolean fullyEnabled;
 
+    private final ConfigFile configFile = ConfigFile.of(this, "config.yml").build();
+    private String configProblem;
+
+    /** The copy in use: the last config.yml that parsed. */
+    @Override
+    public FileConfiguration getConfig() {
+        return configFile.yaml();
+    }
+
+    @Override
+    public void reloadConfig() {
+        configProblem = configFile.reload().problem();
+    }
+
     @Override
     public void onEnable() {
-        saveDefaultConfig();
+        try {
+            configFile.load();
+        } catch (BadYamlException e) {
+            // never on the shipped defaults instead: those would open an empty SQLite auction house beside a MySQL one
+            Startup.fail(this, "Could not read the configuration", e);
+            return;
+        }
+        this.messages = new MessageManager(this);
         this.config = new PluginConfig(this);
         validateConfig();
-        this.messages = new MessageManager(this);
         this.vault = new VaultHook();
 
         EcoHook eco = new EcoHook();
@@ -157,14 +184,29 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
-        com.mystipixel.royalauctions.hooks.RoyalMayorsBridge mayors =
-                new com.mystipixel.royalauctions.hooks.RoyalMayorsBridge(getLogger());
-        service.feeModifier(player -> mayors.multiplier(player,
-                com.mystipixel.royalauctions.hooks.RoyalMayorsBridge.FEE_KEY));
-        if (com.mystipixel.royalauctions.hooks.RoyalMayorsBridge.installed()) {
+        MayorsModifiers mayors = new MayorsModifiers(getLogger());
+        service.feeModifier(player -> mayors.multiplier(player, "auction_fee"));
+        service.taxModifier(player -> mayors.multiplier(player, "auction_tax"));
+        if (getServer().getPluginManager().getPlugin("RoyalMayors") != null) {
             getLogger().info("RoyalMayors detected: mayor perks can change listing fees, within "
-                    + config.feeMayorMin() + " to " + config.feeMayorMax() + " of the configured fee.");
+                    + config.feeMayorMin() + " to " + config.feeMayorMax() + " of the configured fee"
+                    + (config.taxEnabled() ? ", and the sale tax, within " + config.taxMayorMin() + " to "
+                    + config.taxMayorMax() : "") + ".");
         }
+        SkyblockSave skyblockSave = new SkyblockSave(getLogger());
+        service.saver(player -> {
+            // a running RoyalSkyblock too old to confirm a save answers false after starting one
+            boolean cannotTell = skyblockSave.isActive() && !skyblockSave.canConfirm();
+            return skyblockSave.saveNowAsync(player.getUniqueId()).thenApply(saved -> saved || cannotTell);
+        });
+        // economies that keep their data in eco are saved with the profile; does nothing without RoyalSkyblock
+        service.balanceSaver(skyblockSave::saveNow);
+        SkyblockProfiles profiles = new SkyblockProfiles(this,
+                player -> service.busy(player.getUniqueId()) ? messages.text("exchange.finish-first") : null,
+                player -> guiManager.leaveCreateSession(player));
+        service.profiles(profiles);
+        getServer().getPluginManager().registerEvents(profiles, this);
+        profiles.connect();
         // Bukkit cancels this main-thread task on disable. No async Vault calls.
         getServer().getScheduler().runTaskTimer(this, service::retryPayments, 600L, 600L);
         this.menus = new MenuManager(this);
@@ -200,8 +242,15 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         schedulePruneTask();
         // Timers only enqueue: the work runs on the plugin's own database threads, which shutdown
         // waits for, instead of Bukkit async tasks that could still be running as storage closes.
-        recoveryTask = getServer().getScheduler().runTaskTimer(this, () -> workers.async(service::recover), 1L, 100L);
+        recoveryTask = getServer().getScheduler().runTaskTimer(this, () -> {
+            var payable = profiles.payable(); // read here: it asks about online players
+            workers.async(() -> service.recover(payable));
+        }, 1L, 100L);
         service.refreshActiveCount();
+        workers.async(() -> {
+            try { service.banned().refresh(); }
+            catch (java.sql.SQLException e) { getLogger().log(Level.WARNING, "Could not read the banned items; trying again with the next sweep", e); }
+        });
 
         // eco plugins register their items in a delayed task, so the audit and category repair wait;
         // run earlier, custom items would be filed by base material.
@@ -212,8 +261,15 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         }, 100L);
 
         if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+            var stats = new com.mystipixel.royalauctions.service.PlayerStats(service);
+            getServer().getPluginManager().registerEvents(new Listener() {
+                @EventHandler
+                public void onQuit(org.bukkit.event.player.PlayerQuitEvent event) {
+                    stats.forget(event.getPlayer().getUniqueId());
+                }
+            }, this);
             this.placeholderExpansion = new AuctionPlaceholderExpansion(
-                    service, config, vault, getPluginMeta().getVersion());
+                    service, stats, config, vault, getPluginMeta().getVersion());
             placeholderExpansion.register();
             getLogger().info("Registered PlaceholderAPI expansion.");
         }
@@ -307,6 +363,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         if (recoveryTask != null) recoveryTask.cancel();
         if (eventPollTask != null) eventPollTask.cancel();
         // Finish (or durably decline) every in-flight exchange before storage closes.
+        if (service != null) service.finishSaves();
         if (workers != null) workers.shutdown(SHUTDOWN_WAIT_MILLIS);
         if (service != null) service.releaseLeases();
         // Create-session items are already durable. Do not duplicate pending listings on shutdown.
@@ -357,11 +414,19 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         }), 20L * 300L, 20L * 60L * 60L * 24L);
     }
 
-    /** Reload config, messages and categories. Storage-backend changes still need a restart. */
-    public void reloadEverything() {
+    /**
+     * Reload config, messages and categories. Storage-backend changes still need a restart.
+     *
+     * @return what is wrong with each file that doesn't parse and so kept its values from before; empty when none
+     */
+    public List<String> reloadEverything() {
+        configProblem = null;
         config.reload();
         validateConfig();
-        messages.reload();
+        List<String> problems = new ArrayList<>();
+        if (configProblem != null) problems.add(configProblem);
+        ConfigFile.Reload text = messages.reload();
+        if (!text.ok()) problems.add(text.problem());
         categories.load(config.categoriesSection(), config.categoryOptionsSection());
         // Re-read eco's rarities too, so adding a rarity file is picked up by /ah reload.
         this.rarities = new com.mystipixel.royalauctions.hooks.RarityRegistry(
@@ -369,7 +434,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         this.tiers.rebind(rarities);
         this.tiers.load(config.tiersSection());
         if (!fullyEnabled) {
-            return; // /ah is not registered until then, but keep this safe to call
+            return problems; // /ah is not registered until then, but keep this safe to call
         }
         menus.reload();
         refreshCurrencies(null);
@@ -379,6 +444,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         categories.auditCustomItems();
         // Categories may have been renamed: refile listings whose category id no longer exists.
         service.repairAllCategories();
+        return problems;
     }
 
     // Registry read here on the main thread; the language files are read on a worker.
@@ -404,7 +470,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         metrics.addCustomChart(new SimplePie("storage_backend",
                 () -> getConfig().getString("storage.type", "SQLITE").toUpperCase(Locale.ROOT)));
         metrics.addCustomChart(new SimplePie("confirm_purchase",
-                () -> String.valueOf(getConfig().getBoolean("settings.confirm-purchase", true))));
+                () -> String.valueOf(getConfig().getBoolean("confirmations.purchase", true))));
         metrics.addCustomChart(new SimplePie("eco_items_hooked",
                 () -> String.valueOf(getServer().getPluginManager().isPluginEnabled("EcoItems"))));
     }

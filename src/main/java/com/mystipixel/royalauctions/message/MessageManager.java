@@ -1,14 +1,15 @@
 package com.mystipixel.royalauctions.message;
 
 import com.mystipixel.royalauctions.util.Text;
+import org.bukkit.configuration.file.YamlConfiguration;
+import com.mystipixel.royalcommon.config.BadYamlException;
+import com.mystipixel.royalcommon.config.ConfigFile;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextReplacementConfig;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -23,26 +24,42 @@ public final class MessageManager {
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{([A-Za-z0-9_-]+)}");
 
-    private final JavaPlugin plugin;
+    // Keys added in an update read as the jar's text without rewriting the server's file.
+    private final ConfigFile file;
     private FileConfiguration messages;
     private String prefix = "";
 
+    /** A messages.yml that does not parse is logged, and the shipped text is used until it is fixed and reloaded. */
     public MessageManager(JavaPlugin plugin) {
-        this.plugin = plugin;
-        reload();
+        this.file = ConfigFile.of(plugin, "messages.yml").build();
+        try {
+            file.load();
+            use(file.yaml());
+        } catch (BadYamlException e) {
+            plugin.getLogger().severe(e.getMessage() + ". The default messages are used until it is fixed.");
+            use(shipped(plugin));
+        }
     }
 
-    public void reload() {
-        File file = new File(plugin.getDataFolder(), "messages.yml");
-        if (!file.exists()) {
-            plugin.saveResource("messages.yml", false);
-        }
-        this.messages = YamlConfiguration.loadConfiguration(file);
-        // Keys added in an update work without rewriting the server's file.
+    private static FileConfiguration shipped(JavaPlugin plugin) {
         try (var stream = plugin.getResource("messages.yml")) {
-            if (stream != null) messages.setDefaults(YamlConfiguration.loadConfiguration(
-                    new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8)));
-        } catch (java.io.IOException e) { plugin.getLogger().warning("Could not load default messages: " + e.getMessage()); }
+            return stream == null ? new YamlConfiguration() : YamlConfiguration.loadConfiguration(
+                    new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            plugin.getLogger().warning("Could not read the default messages: " + e.getMessage());
+            return new YamlConfiguration();
+        }
+    }
+
+    /** Reads messages.yml again. One that does not parse is logged and returned, and the last good text stays. */
+    public ConfigFile.Reload reload() {
+        ConfigFile.Reload result = file.reload();
+        if (result.ok()) use(file.yaml());
+        return result;
+    }
+
+    private void use(FileConfiguration text) {
+        this.messages = text;
         this.prefix = messages.getString("prefix", "");
     }
 

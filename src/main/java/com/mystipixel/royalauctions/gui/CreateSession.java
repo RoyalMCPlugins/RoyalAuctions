@@ -1,6 +1,7 @@
 package com.mystipixel.royalauctions.gui;
 
 import com.mystipixel.royalauctions.data.ListingType;
+import com.mystipixel.royalauctions.data.TaxTerms;
 import org.bukkit.inventory.ItemStack;
 
 /**
@@ -23,6 +24,8 @@ public final class CreateSession {
     private String currency;
     // the RoyalMayors fee multiplier the confirm screen showed, so the charge uses the same one
     private double feeMultiplier = 1.0;
+    // likewise the sale tax it showed, null for none
+    private TaxTerms tax;
 
     public CreateSession(int durationHours, ListingType type, String currency) {
         this.durationHours = durationHours;
@@ -36,6 +39,14 @@ public final class CreateSession {
 
     public void feeMultiplier(double feeMultiplier) {
         this.feeMultiplier = feeMultiplier;
+    }
+
+    public TaxTerms tax() {
+        return tax;
+    }
+
+    public void tax(TaxTerms tax) {
+        this.tax = tax;
     }
 
     public String currency() {

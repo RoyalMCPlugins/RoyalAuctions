@@ -22,10 +22,14 @@ class MessageManagerTest {
     private MessageManager manager() throws Exception {
         Files.writeString(folder.resolve("messages.yml"), "prefix: '&6[AH] '\n"
                 + "sold: '{prefix}&e{item} &7sold for &a{amount}'\n");
+        return new MessageManager(plugin());
+    }
+
+    private JavaPlugin plugin() {
         JavaPlugin plugin = mock(JavaPlugin.class);
         when(plugin.getDataFolder()).thenReturn(folder.toFile());
         when(plugin.getLogger()).thenReturn(Logger.getLogger("test"));
-        return new MessageManager(plugin);
+        return plugin;
     }
 
     private static boolean anyGreen(Component component) {
@@ -58,5 +62,17 @@ class MessageManagerTest {
                 Component.translatable("item.minecraft.diamond_helmet"));
         assertTrue(hasTranslation(message, "item.minecraft.diamond_helmet"), "the client translates the item name");
         assertTrue(PlainTextComponentSerializer.plainText().serialize(message).endsWith(" sold for 5 coins"));
+    }
+
+    @Test void aBrokenFileKeepsTheLastGoodText() throws Exception {
+        MessageManager messages = manager();
+        Files.writeString(folder.resolve("messages.yml"), "prefix: 'x'\n\tsold: broken\n");
+        assertFalse(messages.reload().ok());
+        assertEquals("&6[AH] ", messages.optional("prefix"));
+        JavaPlugin plugin = plugin();
+        when(plugin.getResource("messages.yml")).thenAnswer(i -> new java.io.ByteArrayInputStream("prefix: shipped".getBytes()));
+        MessageManager started = new MessageManager(plugin);
+        assertFalse(started.reload().ok());
+        assertEquals("shipped", started.optional("prefix"), "a broken file at startup uses the shipped text");
     }
 }

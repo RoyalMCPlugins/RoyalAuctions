@@ -36,7 +36,7 @@ public final class AuctionDatabase {
         SQLITE, MYSQL
     }
 
-    static final int SCHEMA_VERSION = 3;
+    static final int SCHEMA_VERSION = 6;
     private static final int CHUNK = 500;
     // A server that has not heartbeat for this long is gone; its row only mattered for /ah recovery.
     private static final long WORKER_RETENTION_MILLIS = 7L * 24 * 60 * 60 * 1000;
@@ -142,6 +142,35 @@ public final class AuctionDatabase {
                     createIndex(st, "idx_ra_listings_status_currency_price", "ra_listings(status, currency, price)");
                     createIndex(st, "idx_ra_listings_status_category_currency_price",
                             "ra_listings(status, category, currency, price)");
+                }
+            }
+            if (from < 4) {
+                try (Statement st = c.createStatement()) {
+                    // What a price sort orders by: the BIN price, or an auction's current bid once it has one.
+                    addColumn(st, "ra_listings", "sort_price", "DOUBLE PRECISION");
+                    st.executeUpdate("UPDATE ra_listings SET sort_price=CASE WHEN bid_count>0 AND current_bid>price "
+                            + "THEN current_bid ELSE price END");
+                    createIndex(st, "idx_ra_listings_status_currency_sort", "ra_listings(status, currency, sort_price)");
+                    createIndex(st, "idx_ra_listings_status_category_currency_sort",
+                            "ra_listings(status, category, currency, sort_price)");
+                }
+            }
+            if (from < 5) {
+                try (Statement st = c.createStatement()) {
+                    // Sale tax terms a listing was created with (NULL = untaxed, every older listing),
+                    // and the tax taken when it sold.
+                    addColumn(st, "ra_listings", "tax_rate", "DOUBLE PRECISION");
+                    addColumn(st, "ra_listings", "tax_minimum", "DOUBLE PRECISION");
+                    addColumn(st, "ra_listings", "tax_multiplier", "DOUBLE PRECISION");
+                    addColumn(st, "ra_listings", "tax_scale", "INT");
+                    addColumn(st, "ra_listings", "tax_paid", "DOUBLE PRECISION");
+                }
+            }
+            if (from < 6) {
+                try (Statement st = c.createStatement()) {
+                    // Items staff banned with /ah admin ban.
+                    st.executeUpdate("CREATE TABLE IF NOT EXISTS ra_banned_items (item_key VARCHAR(190) PRIMARY KEY, "
+                            + "banned_by VARCHAR(64) NOT NULL, created_at BIGINT NOT NULL)");
                 }
             }
         });
@@ -306,8 +335,8 @@ public final class AuctionDatabase {
     static void insertListing(Connection c, Listing l, ListingStatus status) throws SQLException {
         String sql = "INSERT INTO ra_listings "
                 + "(id,seller_id,seller_name,item_data,display_name,category,tier,type,price,"
-                + "current_bid,top_bidder_id,top_bidder_name,bid_count,created_at,expires_at,status,enchantments,currency) "
-                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+                + "current_bid,top_bidder_id,top_bidder_name,bid_count,created_at,expires_at,status,enchantments,currency,sort_price) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
         try (PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, l.id().toString());
             ps.setString(2, l.sellerId().toString());
@@ -327,6 +356,7 @@ public final class AuctionDatabase {
             ps.setString(16, status.name());
             ps.setString(17, l.enchantmentIndex());
             ps.setString(18, l.currency());
+            ps.setDouble(19, l.hasBids() ? Math.max(l.price(), l.currentBid()) : l.price());
             ps.executeUpdate();
         }
     }
@@ -399,7 +429,7 @@ public final class AuctionDatabase {
      */
     public ListingPage browse(ListingQuery query, int page, int perPage, int knownTotal) throws SQLException {
         List<Object> params = new ArrayList<>();
-        String where = buildWhere(query, params);
+        String where = buildWhere(query, params, System.currentTimeMillis());
 
         int total = knownTotal;
         if (total <= 0) {
@@ -439,8 +469,10 @@ public final class AuctionDatabase {
         return new ListingPage(rows, total);
     }
 
-    private static String buildWhere(ListingQuery query, List<Object> params) {
-        StringBuilder where = new StringBuilder("WHERE status='ACTIVE'");
+    // now: listings past their end time are left out even before the expiry sweep settles them
+    static String buildWhere(ListingQuery query, List<Object> params, long now) {
+        StringBuilder where = new StringBuilder("WHERE status='ACTIVE' AND expires_at > ?");
+        params.add(now);
         // Ids are stored lowercase; wrapping the column in LOWER() would defeat the index.
         if (query.category() != null) {
             where.append(" AND category = ?");
@@ -489,8 +521,9 @@ public final class AuctionDatabase {
         return switch (sort) {
             case OLDEST -> "created_at ASC, id ASC";
             // Prices in different currencies don't compare, so each currency's listings stay together.
-            case PRICE_LOW -> "currency ASC, price ASC, id ASC";
-            case PRICE_HIGH -> "currency ASC, price DESC, id ASC";
+            // sort_price is the current bid of an auction that has bids, so a 1-coin start with a big bid sorts by the bid.
+            case PRICE_LOW -> "currency ASC, sort_price ASC, id ASC";
+            case PRICE_HIGH -> "currency ASC, sort_price DESC, id ASC";
             case ENDING_SOON -> "expires_at ASC, id ASC";
             case NEWEST -> "created_at DESC, id ASC";
         };
@@ -601,11 +634,88 @@ public final class AuctionDatabase {
         }
     }
 
-    public List<Listing> dueExpirations(long now) throws SQLException {
+    /** Ids of the active listings, of one seller or (null) of everyone. */
+    public List<UUID> activeListingIds(UUID seller) throws SQLException {
+        List<UUID> out = new ArrayList<>();
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(
+                "SELECT id FROM ra_listings WHERE status='ACTIVE'" + (seller == null ? "" : " AND seller_id=?"))) {
+            if (seller != null) ps.setString(1, seller.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) out.add(UUID.fromString(rs.getString(1)));
+            }
+        }
+        return out;
+    }
+
+    public List<String> bannedItems() throws SQLException {
+        List<String> out = new ArrayList<>();
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT item_key FROM ra_banned_items");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) out.add(rs.getString(1));
+        }
+        return out;
+    }
+
+    /** @return false when it was already banned */
+    public boolean banItem(String key, String by) throws SQLException {
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(
+                "INSERT INTO ra_banned_items (item_key, banned_by, created_at) VALUES (?,?,?)")) {
+            ps.setString(1, key);
+            ps.setString(2, by);
+            ps.setLong(3, System.currentTimeMillis());
+            ps.executeUpdate();
+            return true;
+        } catch (SQLException e) {
+            if (AuctionTransactions.duplicate(e)) return false;
+            throw e;
+        }
+    }
+
+    /** @return false when it was not banned */
+    public boolean unbanItem(String key) throws SQLException {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("DELETE FROM ra_banned_items WHERE item_key=?")) {
+            ps.setString(1, key);
+            return ps.executeUpdate() > 0;
+        }
+    }
+
+    /** The sale tax taken when the listing sold; 0 for an untaxed or unsold listing. */
+    public double taxPaid(UUID listing) throws SQLException {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT tax_paid FROM ra_listings WHERE id=?")) {
+            ps.setString(1, listing.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getDouble(1) : 0;
+            }
+        }
+    }
+
+    /** Sets sort_price on active rows written without it (an older server on the same MySQL database). */
+    public void fillMissingSortPrices() throws SQLException {
+        try (Connection c = dataSource.getConnection(); Statement st = c.createStatement()) {
+            st.executeUpdate("UPDATE ra_listings SET sort_price=CASE WHEN bid_count>0 AND current_bid>price "
+                    + "THEN current_bid ELSE price END WHERE status='ACTIVE' AND sort_price IS NULL");
+        }
+    }
+
+    /** At most {@code limit} listings past their end time, oldest first. */
+    public List<Listing> dueExpirations(long now, int limit) throws SQLException {
+        return dueExpirations(now, Long.MIN_VALUE, "", limit);
+    }
+
+    /** As {@link #dueExpirations(long, int)}, after the listing at ({@code afterExpiry}, {@code afterId}) in that order. */
+    public List<Listing> dueExpirations(long now, long afterExpiry, String afterId, int limit) throws SQLException {
         List<Listing> out = new ArrayList<>();
-        String sql = "SELECT * FROM ra_listings WHERE status='ACTIVE' AND expires_at<=?";
+        String sql = "SELECT * FROM ra_listings WHERE status='ACTIVE' AND expires_at<=? "
+                + "AND (expires_at>? OR (expires_at=? AND id>?)) ORDER BY expires_at, id LIMIT ?";
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setLong(1, now);
+            ps.setLong(2, afterExpiry);
+            ps.setLong(3, afterExpiry);
+            ps.setString(4, afterId);
+            ps.setInt(5, limit);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     out.add(mapListing(rs));

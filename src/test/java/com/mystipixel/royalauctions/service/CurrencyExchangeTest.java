@@ -104,11 +104,12 @@ class CurrencyExchangeTest {
     void complete(AuctionTransactions.Operation o) throws Exception {
         assertTrue(db.transactions().begin(o.id(), "fixture")); db.transactions().acknowledge(o.id(), true); db.transactions().finish(o.id());
     }
-    Listing seed(ListingType type, String currency, double price) throws Exception {
+    Listing seed(ListingType type, String currency, double price) throws Exception { return seed(type, currency, price, null); }
+    Listing seed(ListingType type, String currency, double price, TaxTerms tax) throws Exception {
         var captured = db.transactions().reserveCapture(sellerId, "seller", bytes, "fixture").operation(); complete(captured);
         var l = new Listing(UUID.randomUUID(), sellerId, "seller", bytes, "test item", "misc", null, type, price,
                 System.currentTimeMillis(), System.currentTimeMillis() + 60_000, ListingStatus.ACTIVE, 0, null, null, 0, null, currency);
-        complete(db.transactions().reserveCreate(l, captured.collection(), 0, -1, "fixture").operation()); return l;
+        complete(db.transactions().reserveCreate(l, captured.collection(), 0, -1, "fixture", tax).operation()); return l;
     }
     void sql(String sql) throws Exception {
         try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) { s.executeUpdate(sql); }
@@ -133,6 +134,43 @@ class CurrencyExchangeTest {
         var captor = ArgumentCaptor.forClass(AuctionSoldEvent.class);
         verify(pluginManager, atLeast(0)).callEvent(captor.capture());
         return captor.getAllValues();
+    }
+
+    @Test void theTaxComesOffThePayoutAndIsReportedOnItsOwn() throws Exception {
+        service.purchase(buyer, seed(ListingType.BIN, "money", 99.99, new TaxTerms(0.01, 0, 1, 2)), () -> {});
+        verify(vault).withdraw(buyer, 99.99);
+        assertEquals(98.99, sale().amount(), "1% of 99.99 rounds up to 1.00");
+        assertEquals(1.0, sales().getFirst().tax()); assertEquals(99.99, sales().getFirst().price());
+        sql("UPDATE ra_operations SET updated_at=0 WHERE state='READY'"); service.recover();
+        verify(vault).deposit(seller, 98.99);
+        verify(guard).saleIncome(eq(sellerId), eq("seller"), eq("sale"), eq(99.99), eq(buyerId), any(), any(), any());
+        verify(guard).report(sellerId, "seller", "sale-tax", 1.0, false, null, null, "test item");
+    }
+
+    @Test void anAuctionIsTaxedOnItsWinningBid() throws Exception {
+        Listing l = seed(ListingType.AUCTION, "tokens", 50, new TaxTerms(0.05, 0, 0.5, 0));
+        service.placeBid(buyer, l, 200, () -> {});
+        sql("UPDATE ra_listings SET expires_at=0"); service.sweepExpired();
+        assertEquals(195, sale().amount());
+        assertEquals(5.0, sales().getFirst().tax());
+    }
+
+    @Test void aTaxAsHighAsThePriceLeavesNoPayoutButIsStillReported() throws Exception {
+        service.purchase(buyer, seed(ListingType.BIN, "money", 5, new TaxTerms(0, 20, 1, 2)), () -> {});
+        assertTrue(db.transactions().pending(50).isEmpty());
+        verify(guard).saleIncome(eq(sellerId), eq("seller"), eq("sale"), eq(5.0), eq(buyerId), any(), any(), any());
+        verify(guard).report(sellerId, "seller", "sale-tax", 5.0, false, null, null, "test item");
+    }
+
+    @Test void taxTermsFollowTheConfigAndTheMayorWithinBounds() {
+        assertNull(service.taxTerms(seller, "money"), "off by default");
+        when(config.taxEnabled()).thenReturn(true); when(config.taxPercent()).thenReturn(0.02);
+        when(config.taxMayorMin()).thenReturn(0.25); when(config.taxMayorMax()).thenReturn(1.0);
+        assertEquals(new TaxTerms(0.02, 0, 1, 2), service.taxTerms(seller, "money"));
+        service.taxModifier(id -> 0.5);
+        assertEquals(1.0, service.saleTax(seller, "money", 100));
+        service.taxModifier(id -> 0.01);
+        assertEquals(0.25, service.taxTerms(seller, "money").multiplier());
     }
 
     @Test void aPurchaseIsAnnouncedOnceWithItsBuyerPriceAndCurrency() throws Exception {
@@ -355,7 +393,7 @@ class CurrencyExchangeTest {
         List<Boolean> listed = new ArrayList<>();
         try (var serialization = mockStatic(ItemSerialization.class,
                 call -> call.getMethod().getName().equals("serialize") ? bytes : call.callRealMethod())) {
-            service.createListing(seller, captured.collection(), item, 100, ListingType.BIN, 60_000, "tokens", shown, listed::add);
+            service.createListing(seller, captured.collection(), item, 100, ListingType.BIN, 60_000, "tokens", shown, null, listed::add);
         }
         assertEquals(List.of(true), listed);
         assertEquals("withdraw " + sellerId + " 4.0", tokens.calls.getLast(), "3.5 rounded up to whole tokens");

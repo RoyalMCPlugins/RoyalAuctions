@@ -43,7 +43,8 @@ public enum MenuAction {
     BID_CUSTOM,
     CONFIRM_BID,
     CONFIRM_CANCEL,
-    CLAIM_EARNINGS;
+    CLAIM_EARNINGS,
+    CLAIM_ALL;
 
     private static final Map<String, MenuAction> BY_EFFECT_ID = Map.ofEntries(
             Map.entry("ah_hub", OPEN_HUB),
@@ -76,6 +77,7 @@ public enum MenuAction {
             Map.entry("ah_confirm_bid", CONFIRM_BID),
             Map.entry("ah_confirm_cancel", CONFIRM_CANCEL),
             Map.entry("ah_claim_earnings", CLAIM_EARNINGS),
+            Map.entry("ah_claim_all", CLAIM_ALL),
             Map.entry("close_inventory", CLOSE));
 
     /** Unknown ids resolve to NONE rather than failing. */

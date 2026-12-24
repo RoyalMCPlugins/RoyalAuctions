@@ -42,7 +42,7 @@ public final class ConfirmPurchaseGui extends AuctionGui {
                 "seller", listing.sellerName()));
         int itemSlot = template.slotOf("item");
         if (itemSlot >= 0) {
-            inventory.setItem(itemSlot, GuiUtil.appendLore(listing.item(), List.of(
+            inventory.setItem(itemSlot, GuiUtil.appendLore(manager.listingItem(listing), List.of(
                     "",
                     manager.t("price", "price", manager.format(listing.currency(), listing.price())),
                     manager.t("seller", "seller", listing.sellerName()))));

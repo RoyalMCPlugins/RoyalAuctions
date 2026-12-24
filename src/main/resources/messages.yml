@@ -5,6 +5,8 @@ general:
   no-permission: "{prefix}&cYou don't have permission to do that."
   player-only: "{prefix}&cOnly players can use this command."
   reloaded: "{prefix}&aConfiguration reloaded."
+  # A file with a YAML mistake: the values from before stay in use.
+  reload-problem: "{prefix}&cNot reloaded: {problem}. The values from before stay in use until it is fixed."
   invalid-number: "{prefix}&cThat's not a valid number."
   # An amount with more decimals than its currency has (currencies have their own scale).
   whole-number: "{prefix}&cThis currency only takes whole amounts."
@@ -23,7 +25,7 @@ help:
   - "&e/ah sell <price> &7- list the held item at a fixed price"
   - "{search-help}"
   - "&e/ah listings &7- manage your listings"
-  - "&e/ah collect &7- claim purchases & returns"
+  - "&e/ah collect [all] &7- claim purchases & returns"
 
 # /ah category (admins): where the held item would be listed and which rule decided it.
 # {category} and {tier} keep their own colour codes.
@@ -54,6 +56,8 @@ sell:
   # Shown for an item tagged by untradeable-pdc-keys in config.yml, e.g. a RoyalJoin hotbar item.
   untradeable: "{prefix}&cThat item belongs to a server menu and cannot be sold on the Auction House."
   success: "{prefix}&aListed &f{item} &afor &f{price}&a. &7(fee: {fee})"
+  # Sent after success when listings.tax is on. {tax} is gui.tax-rate or gui.tax-rate-minimum.
+  tax-notice: "{prefix}&7When it sells, a tax of &f{tax} &7is taken from the price."
 
 buy:
   cannot-afford: "{prefix}&cYou can't afford &f{price}&c."
@@ -73,10 +77,15 @@ collection:
   empty: "{prefix}&7Your collection is empty."
   full-inventory: "{prefix}&cYour inventory is full — make room first."
   claimed: "{prefix}&aClaimed &f{item}&a."
+  # /ah collect all and the Collect All button.
+  claimed-all: "{prefix}&aClaimed &f{count} &aitem(s)."
+  some-left: "{prefix}&e{count} item(s) stay in your collection. Make room and collect again."
   earnings-claimed: "{prefix}&aCollected &f{amount} &afrom the sale of &f{item}&a."
   # The currency of some earnings is not available right now; they stay to be collected later.
   earnings-unavailable: "{prefix}&eYour {currency} earnings can't be paid right now. They stay here for later."
   no-earnings: "{prefix}&7You have no sale earnings to collect."
+  # The stored item no longer reads; it stays in the collection.
+  unreadable: "{prefix}&cThat item can't be read right now, so it stays in your collection. Ask staff."
   # Sent a few seconds after join when items or sale earnings are waiting in the collection, for
   # example an item that was being listed when the player left. Not sent when the "away" summary
   # below already points at /ah collect. Placeholders: {items} (number of items), {earnings} (money).
@@ -119,8 +128,14 @@ bid:
 away:
   header: "{prefix}&6Recent auction activity:"
   sold: "{prefix} &a✔ Sold &f{item}&a for &f{amount}&a."
+  # With listings.manual-earnings-collection on: the money waits in the collection.
+  sold-waiting: "{prefix} &a✔ Sold &f{item}&a for &f{amount}&a — collect your earnings in &e/ah collect&a."
   outbid: "{prefix} &c⇧ Outbid on &f{item}&c — your &f{amount}&c was refunded."
   won: "{prefix} &6★ Won &f{item}&6 for &f{amount}&6 — claim it with &e/ah collect&6."
+  # Staff took an auction or listing down (/ah admin remove).
+  refunded: "{prefix} &eThe auction for &f{item} &ewas taken down. Your bid of &f{amount} &ewas refunded."
+  removed: "{prefix} &eStaff took down your listing of &f{item}&e. The item is in &f/ah collect&e."
+  deleted: "{prefix} &cStaff took down your listing of &f{item} &cand kept the item."
   expired: "{prefix} &e{count} listing(s) expired &7— &f/ah collect&7."
   more: "{prefix} &8…and {count} more."
   # {item} for an event saved without an item name.
@@ -138,7 +153,13 @@ exchange:
   invalid-listing: "{prefix}&cInvalid listing price or duration."
   # The listing's currency (or the one picked to sell in) is not registered or not enabled right now.
   currency-unavailable: "{prefix}&cThat currency is unavailable right now. Try again later."
+  # Shown when a player changes RoyalSkyblock profile while a bid, purchase, listing or claim is still going through.
+  finish-first: "&cYour auction house exchange is still going through. Try again in a moment."
+  # RoyalSkyblock does not allow the auction house on the player's profile, or is not running.
+  profile-blocked: "{prefix}&cYou can't use the auction house on this profile right now."
   purchased: "{prefix}&aPurchase completed. Your item is saved in &f/ah collect&a."
+  # The listed item no longer reads (a corrupt row, or data from a newer server version).
+  unreadable: "{prefix}&cThat item can't be read right now, so it can't be bought or bid on."
   # Shown when EconGuard refuses a bid or purchase (enforcement.block-flagged-trades on, player flagged).
   # The other side is not told why: a flag is staff business.
   restricted-self: "{prefix}&cYour account can't trade right now. Contact staff if you think this is a mistake."
@@ -152,6 +173,7 @@ exchange:
     bid-closed: "This auction is no longer accepting your bid."
     bid-too-low: "The bid must meet the current minimum: {minimum}"
     price-changed: "This purchase is no longer available at that price."
+    ended: "This listing has ended."
     invalid-duration: "Invalid listing duration."
     item-changed: "The selected item changed."
     listing-limit: "You have reached your listing limit."
@@ -162,6 +184,37 @@ exchange:
     unknown-operation: "Unknown operation."
     not-interrupted: "Only interrupted APPLYING operations older than two minutes can be reconciled."
     origin-active: "The originating server is still active. Stop that process before reconciliation."
+
+# /ah admin (royalauctions.admin)
+admin:
+  usage:
+    - "&6&lAuction House admin"
+    - "&e/ah admin view <player> [page] &7- a player's listings and their ids"
+    - "&e/ah admin remove <id> &7- take a listing down and return the item"
+    - "&e/ah admin remove <id> delete confirm &7- take it down and delete the item"
+    - "&e/ah admin remove-all <player|*> confirm &7- take all listings down, returning the items"
+    - "&e/ah admin ban [item] &7- stop an item (default: the held one) from being listed"
+    - "&e/ah admin unban <item> &7- allow it again"
+    - "&e/ah admin bans &7- show banned items"
+  view-header: "{prefix}&f{player}&e: {count} active listing(s), {items} item(s) in the collection. Page {page}/{pages}"
+  # {ends} is UTC. Clicking the line fills in the remove command.
+  view-entry: "&7- &f{item} &a{price} &7{type}, {bids} bid(s), ends {ends} &8{id}"
+  removed: "{prefix}&aTook down &f{item} &aof &f{player}&a. The item is in their collection."
+  deleted: "{prefix}&aTook down &f{item} &aof &f{player} &aand deleted the item. Its data is in the server log."
+  delete-confirm: "{prefix}&eThis deletes the item. Repeat the command with &fdelete confirm&e."
+  remove-all-confirm: "{prefix}&eUsage: &f/ah admin remove-all <player|*> confirm&e. Items are returned and bids refunded."
+  removed-all: "{prefix}&aTook down {count} listing(s). {skipped} were sold or busy meanwhile."
+  ban-hold-item: "{prefix}&cHold the item to ban, or name it: &f/ah admin ban <item>"
+  banned: "{prefix}&a{item} &acan no longer be listed. Listings already up stay."
+  unknown-item: "{prefix}&cThere is no item called &f{item}&c. Custom items need their plugin's name in front, like &fecoitems:ruby&c."
+  already-banned: "{prefix}&e{item} is already banned."
+  unbanned: "{prefix}&a{item} can be listed again."
+  not-banned: "{prefix}&e{item} is not banned."
+  banned-in-config: "{prefix}&e{item} is banned in config.yml (listings.banned-items); remove it there."
+  bans: "{prefix}&eBanned items: &f{items}"
+  bans-none: "{prefix}&7No items are banned."
+  # {reason} is one of exchange.reasons, or a database error.
+  failed: "{prefix}&cThat didn't work: {reason}"
 
 payment-pending: "{prefix}&eAn auction payment is on hold. Staff can check its status; do not repeat the transaction."
 
@@ -232,6 +285,11 @@ gui:
   ends-in: "&7Ends in: &f{time}"
   duration: "&7Duration: &f{hours}h"
   listing-fee: "&7Listing fee: &c{fee}"
+  # Confirm screen, only when listings.tax is on. The last line only for a buy-now listing.
+  sale-tax: "&7Sale tax: &c{tax}"
+  sale-earnings: "&7You receive: &a{amount}"
+  tax-rate: "{percent}%"
+  tax-rate-minimum: "{percent}% (at least {minimum})"
   # Create screen, currency button: several currencies to pick from, or only one.
   currency-toggle: "&7Click to switch currency"
   currency-only: "&8The only currency you can list in"
@@ -259,6 +317,12 @@ gui:
   click-remove-item: "&7Click to remove and return it to your inventory"
   collection-reason: "&7Reason: &f{reason}"
   click-claim: "&eClick to claim"
+  # A stored item that no longer reads (a corrupt row, or data from a newer server version).
+  unreadable:
+    name: "&c{item} &7(unreadable)"
+    unknown: "Unknown item"
+    lore: "&7This item can't be shown right now. Ask staff."
+    cannot-claim: "&cCan't be claimed right now"
   reason:
     purchase: "Purchase"
     expired: "Expired listing"

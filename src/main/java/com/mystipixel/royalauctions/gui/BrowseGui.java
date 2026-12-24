@@ -180,7 +180,8 @@ public final class BrowseGui extends AuctionGui {
             int slot = contentSlots.get(i);
             Listing listing = results.get(i);
             inventory.setItem(slot, listingIcon(listing));
-            slotToListing.put(slot, listing);
+            // an unreadable item can't be bought or bid on: the buyer would pay for a barrier
+            if (manager.readable(listing)) slotToListing.put(slot, listing);
         }
 
         renderTabs();
@@ -188,7 +189,7 @@ public final class BrowseGui extends AuctionGui {
 
     private ItemStack listingIcon(Listing listing) {
         // Keep the item's own lore and append the auction info below it.
-        ItemStack icon = listing.item();
+        ItemStack icon = manager.listingItem(listing);
         boolean own = listing.sellerId().equals(player.getUniqueId());
 
         Map<String, String> ph = new HashMap<>();
