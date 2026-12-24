@@ -36,7 +36,7 @@ public final class AuctionDatabase {
         SQLITE, MYSQL
     }
 
-    static final int SCHEMA_VERSION = 4;
+    static final int SCHEMA_VERSION = 6;
     private static final int CHUNK = 500;
     // A server that has not heartbeat for this long is gone; its row only mattered for /ah recovery.
     private static final long WORKER_RETENTION_MILLIS = 7L * 24 * 60 * 60 * 1000;
@@ -153,6 +153,24 @@ public final class AuctionDatabase {
                     createIndex(st, "idx_ra_listings_status_currency_sort", "ra_listings(status, currency, sort_price)");
                     createIndex(st, "idx_ra_listings_status_category_currency_sort",
                             "ra_listings(status, category, currency, sort_price)");
+                }
+            }
+            if (from < 5) {
+                try (Statement st = c.createStatement()) {
+                    // Sale tax terms a listing was created with (NULL = untaxed, every older listing),
+                    // and the tax taken when it sold.
+                    addColumn(st, "ra_listings", "tax_rate", "DOUBLE PRECISION");
+                    addColumn(st, "ra_listings", "tax_minimum", "DOUBLE PRECISION");
+                    addColumn(st, "ra_listings", "tax_multiplier", "DOUBLE PRECISION");
+                    addColumn(st, "ra_listings", "tax_scale", "INT");
+                    addColumn(st, "ra_listings", "tax_paid", "DOUBLE PRECISION");
+                }
+            }
+            if (from < 6) {
+                try (Statement st = c.createStatement()) {
+                    // Items staff banned with /ah admin ban.
+                    st.executeUpdate("CREATE TABLE IF NOT EXISTS ra_banned_items (item_key VARCHAR(190) PRIMARY KEY, "
+                            + "banned_by VARCHAR(64) NOT NULL, created_at BIGINT NOT NULL)");
                 }
             }
         });
@@ -612,6 +630,64 @@ public final class AuctionDatabase {
             ps.setString(1, id.toString());
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? Optional.of(mapListing(rs)) : Optional.empty();
+            }
+        }
+    }
+
+    /** Ids of the active listings, of one seller or (null) of everyone. */
+    public List<UUID> activeListingIds(UUID seller) throws SQLException {
+        List<UUID> out = new ArrayList<>();
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(
+                "SELECT id FROM ra_listings WHERE status='ACTIVE'" + (seller == null ? "" : " AND seller_id=?"))) {
+            if (seller != null) ps.setString(1, seller.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) out.add(UUID.fromString(rs.getString(1)));
+            }
+        }
+        return out;
+    }
+
+    public List<String> bannedItems() throws SQLException {
+        List<String> out = new ArrayList<>();
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT item_key FROM ra_banned_items");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) out.add(rs.getString(1));
+        }
+        return out;
+    }
+
+    /** @return false when it was already banned */
+    public boolean banItem(String key, String by) throws SQLException {
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(
+                "INSERT INTO ra_banned_items (item_key, banned_by, created_at) VALUES (?,?,?)")) {
+            ps.setString(1, key);
+            ps.setString(2, by);
+            ps.setLong(3, System.currentTimeMillis());
+            ps.executeUpdate();
+            return true;
+        } catch (SQLException e) {
+            if (AuctionTransactions.duplicate(e)) return false;
+            throw e;
+        }
+    }
+
+    /** @return false when it was not banned */
+    public boolean unbanItem(String key) throws SQLException {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("DELETE FROM ra_banned_items WHERE item_key=?")) {
+            ps.setString(1, key);
+            return ps.executeUpdate() > 0;
+        }
+    }
+
+    /** The sale tax taken when the listing sold; 0 for an untaxed or unsold listing. */
+    public double taxPaid(UUID listing) throws SQLException {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT tax_paid FROM ra_listings WHERE id=?")) {
+            ps.setString(1, listing.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getDouble(1) : 0;
             }
         }
     }

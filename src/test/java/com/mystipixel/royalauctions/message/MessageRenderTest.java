@@ -35,7 +35,7 @@ class MessageRenderTest {
         return manager();
     }
 
-    private MessageManager manager() {
+    private MessageManager manager() throws Exception {
         JavaPlugin plugin = mock(JavaPlugin.class);
         when(plugin.getDataFolder()).thenReturn(folder.toFile());
         when(plugin.getLogger()).thenReturn(Logger.getLogger("test"));
@@ -60,7 +60,7 @@ class MessageRenderTest {
                 "&e/ah sell <price> &7- list the held item at a fixed price",
                 "&e/ah search <query> &7- search by name or enchantment",
                 "&e/ah listings &7- manage your listings",
-                "&e/ah collect &7- claim purchases & returns"),
+                "&e/ah collect [all] &7- claim purchases & returns"),
                 m.lines("help", "search-help", m.text("search.help")));
     }
 

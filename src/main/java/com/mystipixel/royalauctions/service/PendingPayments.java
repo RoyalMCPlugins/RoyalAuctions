@@ -94,7 +94,9 @@ public final class PendingPayments {
     }
 
     /** At most ten provider calls per pass; successful and unknown payments are not paid again. */
-    public void retryRejected() {
+    public void retryRejected() { retryRejected(player -> true); }
+    /** {@code payable}: false for a player who may not be paid right now; their receipt waits. */
+    public void retryRejected(java.util.function.Predicate<UUID> payable) {
         if (retryable.isEmpty()) { retryOffset = 0; return; }
         var entries = List.copyOf(retryable);
         int start = retryOffset % entries.size();
@@ -105,6 +107,7 @@ public final class PendingPayments {
             retryOffset = (index + 1) % entries.size();
             Properties p = journal.readPending(id);
             if (p == null || !retryable(p)) { retryable.remove(id); continue; }
+            if (!payable.test(UUID.fromString(p.getProperty("owner")))) continue;
             UUID other = p.getProperty("other", "").isEmpty() ? null : UUID.fromString(p.getProperty("other"));
             credit(id, UUID.fromString(p.getProperty("owner")),
                     Double.parseDouble(p.getProperty("leg.credit.amount")), p.getProperty("reason"), other,

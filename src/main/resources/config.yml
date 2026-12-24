@@ -58,6 +58,9 @@ listings:
   # can be sold. Anything left out is refused with the category-not-allowed message,
   # which should say where the item does belong.
   sellable-categories: []
+  # Items nobody may list, also inside a shulker box or bundle: a material (elytra) or a custom item's key
+  # (ecoitems:ruby); /ah category shows the held item's key. /ah admin ban adds more without editing this file.
+  banned-items: []
   # Highest listing price, in the listing's currency; -1 disables the upper bound.
   max-price: -1
   # Listing fee charged to the seller when posting, in the listing's currency and rounded up
@@ -69,6 +72,17 @@ listings:
   fee:
     percent: 0.02
     minimum: 5.0
+    mayor-multiplier-min: 0.25
+    mayor-multiplier-max: 1.0
+  # Sale tax taken from the seller's payout when a listing sells (a buy-now purchase, or an auction
+  # ending with a bid), in the listing's currency and rounded up to its decimals. Off by default.
+  #   percent: fraction of the final price (0.01 = 1%); 0 with minimum 0 turns the tax off
+  #   minimum: floor for the tax; a tax never takes more than the price
+  #   mayor-multiplier-min / -max: with RoyalMayors, how far a mayor perk (key auction_tax) may change it
+  # A listing keeps the tax terms it was created with, so changing these never taxes listings already up.
+  tax:
+    percent: 0.0
+    minimum: 0.0
     mayor-multiplier-min: 0.25
     mayor-multiplier-max: 1.0
   # true: purchases go straight into the buyer's inventory when there is room,

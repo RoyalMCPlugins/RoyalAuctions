@@ -21,6 +21,8 @@ Part of a suite with [RoyalBank](https://github.com/RoyalMCPlugins/RoyalBank),
 - [Categories](#categories)
 - [Item tiers](#item-tiers)
 - [Confirmations](#confirmations)
+- [Sale tax](#sale-tax)
+- [RoyalSkyblock profiles and Ironman](#royalskyblock-profiles-and-ironman)
 - [Mayor fee discounts](#mayor-fee-discounts)
 - [Currencies](#currencies)
 - [Storage](#storage)
@@ -355,7 +357,44 @@ Collection menu, so it only reaches their balance on purpose (useful with bounty
 refunds are still paid at once, and turning the option off pays out whatever is waiting.
 
 Existing installs keep their `gui/collection.yml`; copy the `earnings` slot from the bundled file to
-get the button (effect `ah_claim_earnings`, placeholder `%earnings%`).
+get the button (effect `ah_claim_earnings`, placeholder `%earnings%`). The same goes for `collect-all`
+(effect `ah_claim_all`), which takes every item there is room for.
+
+## Sale tax
+
+Off by default. `listings.tax.percent` (and an optional `minimum`) is taken from the seller's payout when
+a listing sells: from the price of a buy-now purchase, or the winning bid of an auction. The buyer pays
+the listed price either way, and the tax leaves the economy.
+
+```yaml
+listings:
+  tax:
+    percent: 0.01     # 1% of the final price
+    minimum: 0.0
+```
+
+- A listing keeps the tax it was created with, so turning the tax on, changing it or a new mayor never
+  touches listings already up.
+- The confirm screen shows the tax, and for a buy-now listing what the seller will receive. In a custom
+  `gui/confirm-auction.yml`, `%tax%` is the rate.
+- EconGuard gets the full price as the seller's income and the tax as its own `sale-tax` payment.
+- `%royalauctions_tax_percent%` is the configured rate.
+
+## RoyalSkyblock profiles and Ironman
+
+With a RoyalSkyblock that has `blocked-features` (newer than 2026.52.0), a gamemode that lists `auctions`
+is kept out of every action, not only out of the `/ah` command. `auctions.sell`, `auctions.bid`,
+`auctions.buy` and `auctions.collect` block one part.
+
+- Items and earnings wait in the collection until the player is on a profile that may collect.
+- Sale money and bid refunds are only paid while the player is online on such a profile, because a payment
+  to someone offline would land on whichever profile they were last on. It arrives a few seconds after they
+  join or change profile.
+- A player can't change profile while a bid, purchase, listing or claim of theirs is still going through.
+- Taking an item out of an inventory, or putting one in, counts as done once RoyalSkyblock has saved the
+  profile, so a crash can't copy or lose it. If the save fails, the item is moved back.
+- After a payment RoyalSkyblock is asked to save as well, for economies that keep balances in the profile.
+- While RoyalSkyblock is installed but not running, nobody can use the auction house and payouts wait.
 
 ## Mayor fee discounts
 
@@ -365,6 +404,9 @@ kept within `listings.fee.mayor-multiplier-min` (default `0.25`) and `mayor-mult
 `1.0`), and a fee that isn't zero never drops below 0.01 (or 1 in a currency without decimals). The
 confirm screen shows the discounted fee and confirming charges exactly that. Without RoyalMayors,
 fees are unchanged.
+
+A perk on `auction_tax` changes the [sale tax](#sale-tax) the same way, within
+`listings.tax.mayor-multiplier-min` and `-max`; the perk in force when the item is listed counts.
 
 ## Currencies
 
@@ -424,6 +466,13 @@ committed, in any currency: a buy-now purchase, or an auction that ended with a 
 listing ID, seller, buyer, price (before the sale tax), currency ID, item name and whether it was an
 auction. It cannot be cancelled. A purchase whose acknowledgement a crash interrupted is reported
 when recovery finishes it, so key anything you record on the listing ID.
+
+### Refusing an action
+
+`com.mystipixel.royalauctions.api.AuctionPreActionEvent` fires on the main thread before a player lists,
+bids, buys or collects, however they got there (command, menu, another plugin's menu). Nothing has moved
+yet. Cancel it to refuse, and tell the player why: RoyalAuctions stays silent. Listing fires it more than
+once, so don't count listings with it.
 
 ### Drawing your own menus
 
@@ -520,6 +569,24 @@ database together. Test the update on staging with your economy and inventory pl
 ## PlaceholderAPI
 
 Registered under the `royalauctions` identifier (auto-registers when PlaceholderAPI is present).
+
+- Server: `active`, `min_price`, `fee_percent`, `tax_percent`.
+- The player's own, for someone online and at most 10 seconds old: `max_listings`, `listings`, `bids`,
+  `winning`, `outbid`, `collect_items`, `earnings`.
+
+## Admin commands
+
+All need `royalauctions.admin` and work from the console.
+
+| Command | What it does |
+| --- | --- |
+| `/ah admin view <player> [page]` | Lists a player's active listings with their ids |
+| `/ah admin remove <id>` | Takes a listing down, refunds the leading bid and returns the item to the seller's collection |
+| `/ah admin remove <id> delete confirm` | The same, but the item is deleted. Its data is written to the server log |
+| `/ah admin remove-all <player\|*> confirm` | Takes down every listing of a player, or of everyone, returning the items |
+| `/ah admin ban [item]` / `unban <item>` / `bans` | Items nobody may list, on top of `listings.banned-items`. Shared by servers on one database |
+
+A banned item is also refused inside a shulker box or bundle. Listings already up stay until removed.
 
 ## NPCs (Citizens)
 

@@ -61,6 +61,11 @@ public final class Amounts {
         return scale == UNROUNDED || BigDecimal.valueOf(amount).stripTrailingZeros().scale() <= scale;
     }
 
+    /** {@code a + b} in decimal, so 99.99 - 1.01 is 98.98 and not 98.97999999999999. */
+    public static double sum(double a, double b) {
+        return BigDecimal.valueOf(a).add(BigDecimal.valueOf(b)).doubleValue();
+    }
+
     private static BigDecimal rounded(BigDecimal amount, int scale) {
         return scale == UNROUNDED ? amount : amount.setScale(scale, RoundingMode.CEILING);
     }

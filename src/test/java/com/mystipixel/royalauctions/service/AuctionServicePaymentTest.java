@@ -195,4 +195,56 @@ class AuctionServicePaymentTest {
         assertEquals(AuctionService.MAX_NAME_LENGTH, cut.codePointCount(0, cut.length()));
         assertTrue(cut.endsWith("…")); assertFalse(Character.isHighSurrogate(cut.charAt(cut.length() - 2)));
     }
+
+    List<String> events(UUID player) throws Exception {
+        return db.peekEvents(player).values().stream().map(OfflineEvent::type).toList();
+    }
+    @Test void aListingTakenDownRefundsTheBidderAndReturnsTheItem() throws Exception {
+        when(vault.deposit(any(), anyDouble())).thenReturn(true);
+        Listing l = seed(ListingType.AUCTION); service.placeBid(buyer, l, 80, () -> {});
+        var console = mock(org.bukkit.command.CommandSender.class); when(console.getName()).thenReturn("CONSOLE");
+        service.adminRemove(console, l.id(), true); service.recover();
+        verify(vault).deposit(buyer, 80); verify(vault, never()).deposit(eq(seller), anyDouble());
+        verify(guard).report(eq(buyerId), any(), eq("bid-refund"), eq(80d), eq(true), any(), any(), any());
+        assertEquals(1, db.collectionItems(sellerId).size()); assertTrue(db.collectionItems(buyerId).isEmpty());
+        assertEquals(ListingStatus.CANCELLED, db.getListing(l.id()).orElseThrow().status());
+        assertEquals(List.of(OfflineEvent.REMOVED), events(sellerId)); assertEquals(List.of(OfflineEvent.REFUND), events(buyerId));
+        service.adminRemove(console, l.id(), true);
+        assertEquals(1, db.collectionItems(sellerId).size(), "a second removal finds nothing to take down");
+        assertTrue(db.transactions().pending(50).isEmpty());
+    }
+    @Test void aDeletedListingGivesNothingBack() throws Exception {
+        Listing l = seed(ListingType.BIN);
+        var console = mock(org.bukkit.command.CommandSender.class); when(console.getName()).thenReturn("CONSOLE");
+        service.adminRemove(console, l.id(), false);
+        assertTrue(db.collectionItems(sellerId).isEmpty()); assertEquals(List.of(OfflineEvent.DELETED), events(sellerId));
+        assertEquals(ListingStatus.CANCELLED, db.getListing(l.id()).orElseThrow().status());
+    }
+    @Test void removeAllTakesDownOneSellersListingsOrEveryones() throws Exception {
+        seed(ListingType.BIN); seed(ListingType.AUCTION);
+        var console = mock(org.bukkit.command.CommandSender.class); when(console.getName()).thenReturn("CONSOLE");
+        service.adminRemoveAll(console, buyerId); assertEquals(2, db.countActive());
+        service.adminRemoveAll(console, null); assertEquals(0, db.countActive());
+        assertEquals(2, db.collectionItems(sellerId).size());
+        verify(messages).send(console, "admin.removed-all", "count", "2", "skipped", "0");
+    }
+    @Test void aBannedItemIsRefusedUntilUnbanned() throws Exception {
+        ItemStack elytra = mock(ItemStack.class); when(categories.keyOf(elytra)).thenReturn("minecraft:elytra");
+        assertFalse(service.isBanned(elytra));
+        assertTrue(service.banned().ban("Elytra", "CONSOLE")); assertFalse(service.banned().ban("minecraft:elytra", "CONSOLE"));
+        assertTrue(service.isBanned(elytra));
+        db.close(); open(); assertFalse(service.isBanned(elytra)); service.banned().refresh();
+        assertTrue(service.isBanned(elytra), "kept through a restart");
+        assertTrue(service.banned().unban("elytra")); assertFalse(service.isBanned(elytra));
+        when(config.bannedItems()).thenReturn(Set.of("minecraft:elytra"));
+        assertTrue(service.isBanned(elytra));
+    }
+    @Test void aBannedItemInsideABundleIsRefused() throws Exception {
+        ItemStack elytra = mock(ItemStack.class), bundle = mock(ItemStack.class);
+        when(categories.keyOf(elytra)).thenReturn("minecraft:elytra"); when(categories.keyOf(bundle)).thenReturn("minecraft:bundle");
+        var meta = mock(org.bukkit.inventory.meta.BundleMeta.class); when(meta.getItems()).thenReturn(List.of(elytra));
+        when(bundle.hasItemMeta()).thenReturn(true); when(bundle.getItemMeta()).thenReturn(meta);
+        when(config.bannedItems()).thenReturn(Set.of("minecraft:elytra"));
+        assertTrue(service.isBanned(bundle));
+    }
 }

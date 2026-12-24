@@ -24,11 +24,13 @@ public final class AuctionCommand implements CommandExecutor, TabCompleter {
     private final RoyalAuctionsPlugin plugin;
     private final GuiManager gui;
     private final MessageManager messages;
+    private final AdminCommand admin;
 
     public AuctionCommand(RoyalAuctionsPlugin plugin, GuiManager gui, MessageManager messages) {
         this.plugin = plugin;
         this.gui = gui;
         this.messages = messages;
+        this.admin = new AdminCommand(gui, messages);
     }
 
     @Override
@@ -39,14 +41,20 @@ public final class AuctionCommand implements CommandExecutor, TabCompleter {
                 messages.send(sender, "general.no-permission");
                 return true;
             }
-            plugin.reloadEverything();
-            messages.send(sender, "general.reloaded");
+            List<String> problems = plugin.reloadEverything();
+            for (String problem : problems) messages.send(sender, "general.reload-problem", "problem", problem);
+            if (problems.isEmpty()) messages.send(sender, "general.reloaded");
             return true;
         }
 
         if (args.length > 0 && args[0].equalsIgnoreCase("recovery")) {
             if (!sender.hasPermission("royalauctions.admin")) messages.send(sender, "general.no-permission");
             else gui.service().recoveryCommand(sender, args);
+            return true;
+        }
+
+        if (args.length > 0 && args[0].equalsIgnoreCase("admin")) {
+            admin.run(sender, args);
             return true;
         }
 
@@ -87,7 +95,10 @@ public final class AuctionCommand implements CommandExecutor, TabCompleter {
                     gui.openBrowse(player, null, query, plugin.pluginConfig().defaultSort(), 0);
                 }
             }
-            case "collect", "collection" -> gui.openCollection(player);
+            case "collect", "collection" -> {
+                if (args.length == 2 && args[1].equalsIgnoreCase("all")) gui.service().claimAll(player, () -> { });
+                else gui.openCollection(player);
+            }
             case "listings", "mylistings" -> gui.openListings(player);
             case "category" -> inspectCategory(player);
             case "help" -> sendHelp(player);
@@ -161,12 +172,19 @@ public final class AuctionCommand implements CommandExecutor, TabCompleter {
                 out.add("reload");
             }
             if (sender.hasPermission("royalauctions.admin") && "recovery".startsWith(prefix)) out.add("recovery");
+            if (sender.hasPermission("royalauctions.admin") && "admin".startsWith(prefix)) out.add("admin");
             for (Player online : Bukkit.getOnlinePlayers()) {
                 if (online.getName().toLowerCase(Locale.ROOT).startsWith(prefix)) {
                     out.add(online.getName());
                 }
             }
             return out;
+        }
+        if (args[0].equalsIgnoreCase("admin")) {
+            return admin.complete(sender, args);
+        }
+        if (args.length == 2 && args[0].equalsIgnoreCase("collect") && "all".startsWith(args[1].toLowerCase(Locale.ROOT))) {
+            return List.of("all");
         }
         return List.of();
     }

@@ -66,6 +66,7 @@ class GuiManagerTest {
         when(held.getUniqueId()).thenReturn(id); when(held.isOnline()).thenReturn(true);
         when(rejoined.getUniqueId()).thenReturn(id); when(rejoined.isOnline()).thenReturn(true);
         AuctionService service = mock(AuctionService.class);
+        when(service.allowed(any(), any())).thenReturn(true);
         GuiManager manager = new GuiManager(null, service, null, null, null, null, null, null, null, null);
         try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
             bukkit.when(Bukkit::getServicesManager).thenReturn(mock(ServicesManager.class));
@@ -87,6 +88,7 @@ class GuiManagerTest {
         Player player = mock(Player.class);
         when(player.getUniqueId()).thenReturn(id);
         AuctionService service = mock(AuctionService.class);
+        when(service.allowed(any(), any())).thenReturn(true);
         AuctionMenus menus = mock(AuctionMenus.class);
         ServicesManager services = mock(ServicesManager.class);
         when(services.load(AuctionMenus.class)).thenReturn(menus);
@@ -107,6 +109,7 @@ class GuiManagerTest {
         Player player = mock(Player.class);
         when(player.getUniqueId()).thenReturn(id);
         AuctionService service = mock(AuctionService.class);
+        when(service.allowed(any(), any())).thenReturn(true);
         AuctionMenus menus = mock(AuctionMenus.class);
         when(menus.bids(player)).thenThrow(new IllegalStateException("broken menu"));
         ServicesManager services = mock(ServicesManager.class);
@@ -138,6 +141,7 @@ class GuiManagerTest {
         when(currencies.offers(AuctionCurrency.MONEY)).thenReturn(true);
         when(currencies.scale(AuctionCurrency.MONEY)).thenReturn(OptionalInt.of(2));
         AuctionService service = mock(AuctionService.class);
+        when(service.allowed(any(), any())).thenReturn(true);
         MessageManager messages = mock(MessageManager.class);
         GuiManager manager = new GuiManager(null, service, config, null, null, messages, null, currencies, null, null);
         return new QuickSell(manager, service, messages, player, item, config);
@@ -152,7 +156,7 @@ class GuiManagerTest {
         verify(q.service()).capture(eq(q.player()), eq(3), eq(q.item()), captured.capture());
         captured.getValue().accept(collection);
         verify(q.service()).createListing(eq(q.player()), eq(collection), eq(q.item()), eq(1000.0), eq(ListingType.BIN),
-                eq(21_600_000L), eq(AuctionCurrency.MONEY), anyDouble(), any());
+                eq(21_600_000L), eq(AuctionCurrency.MONEY), anyDouble(), any(), any());
     }
 
     @SuppressWarnings("unchecked")
@@ -164,9 +168,9 @@ class GuiManagerTest {
         verify(q.service()).capture(any(), anyInt(), any(), captured.capture());
         captured.getValue().accept(collection);
         ArgumentCaptor<Consumer<Boolean>> listed = ArgumentCaptor.forClass(Consumer.class);
-        verify(q.service()).createListing(any(), any(), any(), anyDouble(), any(), anyLong(), any(), anyDouble(), listed.capture());
+        verify(q.service()).createListing(any(), any(), any(), anyDouble(), any(), anyLong(), any(), anyDouble(), any(), listed.capture());
         listed.getValue().accept(false);
-        verify(q.service()).claimById(eq(q.player()), eq(collection), any());
+        verify(q.service()).deliver(eq(q.player()), eq(collection), any());
     }
 
     @SuppressWarnings("unchecked")

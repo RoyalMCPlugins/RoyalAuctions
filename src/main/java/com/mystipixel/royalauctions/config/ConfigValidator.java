@@ -31,6 +31,14 @@ public final class ConfigValidator {
         if (mayorMax < config.feeMayorMin()) {
             warn("listings.fee.mayor-multiplier-max is below mayor-multiplier-min; using " + config.feeMayorMin() + ".");
         }
+        double taxPercent = plugin.getConfig().getDouble("listings.tax.percent", 0);
+        if (taxPercent < 0 || taxPercent > 1) {
+            warn("listings.tax.percent is " + taxPercent + "; expected a fraction between 0 and 1 (e.g. 0.01 = 1%)."
+                    + " Using " + config.taxPercent() + ".");
+        }
+        if (plugin.getConfig().getDouble("listings.tax.minimum", 0) < 0) {
+            warn("listings.tax.minimum is negative; it will act as no minimum tax.");
+        }
         if (config.feeMinimum() < 0) {
             warn("listings.fee.minimum is negative; it will act as no minimum fee.");
         }

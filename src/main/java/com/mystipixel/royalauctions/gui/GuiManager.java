@@ -2,6 +2,7 @@ package com.mystipixel.royalauctions.gui;
 
 import com.mystipixel.royalauctions.api.AuctionCurrency;
 import com.mystipixel.royalauctions.api.AuctionMenus;
+import com.mystipixel.royalauctions.api.AuctionPreActionEvent.Action;
 import com.mystipixel.royalauctions.data.CollectionItem;
 import com.mystipixel.royalauctions.category.CategoryManager;
 import com.mystipixel.royalauctions.config.PluginConfig;
@@ -11,6 +12,7 @@ import com.mystipixel.royalauctions.data.Listing;
 import com.mystipixel.royalauctions.data.ListingStatus;
 import com.mystipixel.royalauctions.data.ListingType;
 import com.mystipixel.royalauctions.data.SortOrder;
+import com.mystipixel.royalauctions.data.TaxTerms;
 import com.mystipixel.royalauctions.gui.menu.MenuManager;
 import com.mystipixel.royalauctions.gui.menu.MenuTemplate;
 import com.mystipixel.royalauctions.hooks.VaultHook;
@@ -297,13 +299,18 @@ public final class GuiManager {
             openCreate(player);
             return;
         }
+        // asked again: the profile may have changed since the item went in
+        if (!service.allowed(player, Action.SELL)) {
+            openCreate(player);
+            return;
+        }
         ItemStack item = s.item();
         double price = s.price();
         ListingType type = s.type();
         long durationMillis = config.durationMillisFor(s.durationHours());
         s.busy(true);
         service.createListing(player, s.collectionId(), item, price, type, durationMillis, s.currency(),
-                s.feeMultiplier(), listed -> {
+                s.feeMultiplier(), s.tax(), listed -> {
             s.busy(false);
             if (createSessions.get(uuid) != s) return;
             if (listed) {
@@ -358,20 +365,27 @@ public final class GuiManager {
             done.accept(false);
             return;
         }
+        if (service.isBanned(item)) {
+            messages.send(player, "sell.blacklisted");
+            done.accept(false);
+            return;
+        }
+        if (!service.allowed(player, Action.SELL)) { done.accept(false); return; }
         UUID seller = player.getUniqueId();
         // Each attempt journals a capture before the slot check.
         if (!quickSales.add(seller)) { done.accept(false); return; }
         long duration = config.durationMillisFor(hours);
         // read now, on the main thread; the listing is made after the item is in custody
         double feeMultiplier = service.feeMultiplier(player);
+        TaxTerms tax = service.taxTerms(player, currency);
         try {
             service.capture(player, slot, item, collection -> {
                 if (collection == null) { quickSales.remove(seller); done.accept(false); return; }
                 try {
-                    service.createListing(player, collection, item, price, type, duration, currency, feeMultiplier, listed -> {
+                    service.createListing(player, collection, item, price, type, duration, currency, feeMultiplier, tax, listed -> {
                         quickSales.remove(seller);
                         if (listed) done.accept(true);
-                        else service.claimById(player, collection, () -> done.accept(false));
+                        else service.deliver(player, collection, () -> done.accept(false));
                     });
                 } catch (RuntimeException e) {
                     quickSales.remove(seller);
@@ -420,6 +434,8 @@ public final class GuiManager {
         CreateSession s = createSessions.get(player.getUniqueId());
         if (s == null || s.busy() || s.hasItem()) return;
         if (config.isUntradeable(expected)) { messages.send(player, "sell.untradeable"); return; }
+        if (service.isBanned(expected)) { messages.send(player, "sell.blacklisted"); return; }
+        if (!service.allowed(player, Action.SELL)) return;
         s.busy(true);
         service.capture(player, slot, expected, id -> {
             s.busy(false);
@@ -437,6 +453,7 @@ public final class GuiManager {
         if (s == null || s.busy() || s.hasItem()) return;
         if (clicked == null || clicked.isEmpty()) return;
         if (config.isUntradeable(clicked)) messages.send(player, "sell.untradeable");
+        else if (service.isBanned(clicked)) messages.send(player, "sell.blacklisted");
     }
 
     public void removeCreateItem(Player player) {
@@ -444,13 +461,21 @@ public final class GuiManager {
         if (s == null || s.busy() || s.collectionId() == null) return;
         UUID id = s.collectionId();
         s.collectionId(null); s.item(null);
-        service.claimById(player, id, () -> { if (Players.isCurrent(player)) openCreate(player); });
+        service.deliver(player, id, () -> { if (Players.isCurrent(player)) openCreate(player); });
+    }
+    /**
+     * The player is changing profile: the item in the create screen stays in the collection, because the menu
+     * closing would hand it to the profile they are going to.
+     */
+    public void leaveCreateSession(Player player) {
+        CreateSession s = createSessions.remove(player.getUniqueId());
+        if (s != null && s.collectionId() != null) messages.send(player, "collection.waiting");
     }
     public void endCreateSession(Player player, boolean refund) {
         CreateSession s = createSessions.remove(player.getUniqueId());
         // a dead player's item stays in /ah collect: their inventory was already dropped
         if (s != null && refund && s.collectionId() != null && !s.busy() && player.isOnline() && !player.isDead()) {
-            service.claimById(player, s.collectionId(), () -> {});
+            service.deliver(player, s.collectionId(), () -> {});
         }
     }
 

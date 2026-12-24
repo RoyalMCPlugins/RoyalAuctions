@@ -91,6 +91,11 @@ public final class AuctionHouseApi implements AuctionHouse {
     }
 
     @Override
+    public double saleTax(Player seller, String currency, double price) {
+        return menus.service().saleTax(seller, currency, price);
+    }
+
+    @Override
     public int listingLimit(Player seller) {
         return menus.service().listingLimit(seller);
     }
