@@ -26,7 +26,8 @@ import java.util.logging.Level;
  * RoyalSkyblock's profiles: keeps gamemodes that block the auction house (Ironman) out of every action, holds
  * money back while a player isn't on a profile that may have it, and keeps a player from changing profile
  * while an exchange of theirs is unfinished. By reflection, so there is no build-time dependency. Does nothing
- * without RoyalSkyblock, or with one too old to have the gate.
+ * without RoyalSkyblock, or with one too old to have the gate. While RoyalSkyblock is installed but not running,
+ * the auction house stays closed.
  */
 public final class SkyblockProfiles implements Listener, Profiles {
 
@@ -60,15 +61,14 @@ public final class SkyblockProfiles implements Listener, Profiles {
         featureBlocked = null;
         try {
             Class<?> api = Class.forName(API + "RoyalSkyblockApi", true, loader);
-            Object done = api.getMethod("gate", Class.class, String.class)
-                    .invoke(null, AuctionPreActionEvent.class, FEATURE);
-            Method blocked = api.getMethod("featureBlocked", UUID.class, String.class);
-            if (Boolean.TRUE.equals(done)) {
-                featureBlocked = blocked;
+            Method gate = api.getMethod("gate", Class.class, String.class);
+            // asked before every action as well, so the rule holds even when the gate can't be registered
+            featureBlocked = api.getMethod("featureBlocked", UUID.class, String.class);
+            if (Boolean.TRUE.equals(gate.invoke(null, AuctionPreActionEvent.class, FEATURE))) {
                 plugin.getLogger().info("RoyalSkyblock gates the auction house by gamemode (feature '" + FEATURE + "').");
             } else {
-                plugin.getLogger().warning("RoyalSkyblock refused to gate the auction house; Ironman profiles are only"
-                        + " kept out by blocked commands.");
+                plugin.getLogger().warning("RoyalSkyblock refused to gate the auction house; RoyalAuctions asks it"
+                        + " before every action instead.");
             }
         } catch (ClassNotFoundException | NoSuchMethodException older) {
             plugin.getLogger().info("This RoyalSkyblock gates the auction house by command word only; update it to"
@@ -82,7 +82,14 @@ public final class SkyblockProfiles implements Listener, Profiles {
     private void listenForSwitches(ClassLoader loader) {
         try {
             Class<? extends Event> type = Class.forName(API + "ProfilePreSwitchEvent", true, loader).asSubclass(Event.class);
-            plugin.getServer().getPluginManager().registerEvent(type, this, EventPriority.NORMAL, (listener, event) -> {
+            var plugins = plugin.getServer().getPluginManager();
+            plugins.registerEvent(type, this, EventPriority.NORMAL, (listener, event) -> {
+                if (type.isInstance(event)) {
+                    hold(event);
+                }
+            }, plugin, true);
+            // last, once no other plugin can stop the change
+            plugins.registerEvent(type, this, EventPriority.MONITOR, (listener, event) -> {
                 if (type.isInstance(event)) {
                     leaving(event);
                 }
@@ -94,7 +101,7 @@ public final class SkyblockProfiles implements Listener, Profiles {
         }
     }
 
-    void leaving(Event event) {
+    void hold(Event event) {
         try {
             Class<?> type = event.getClass();
             Player player = (Player) type.getMethod("getPlayer").invoke(event);
@@ -103,12 +110,25 @@ public final class SkyblockProfiles implements Listener, Profiles {
             if (wait != null && !(boolean) type.getMethod("isForced").invoke(event)) {
                 ((Cancellable) event).setCancelled(true);
                 type.getMethod("setDenyMessage", String.class).invoke(event, wait);
-                return;
             }
-            left.accept(player);
         } catch (ReflectiveOperationException e) {
             plugin.getLogger().log(Level.WARNING, "Could not handle RoyalSkyblock's profile change", e);
         }
+    }
+
+    void leaving(Event event) {
+        try {
+            left.accept((Player) event.getClass().getMethod("getPlayer").invoke(event));
+        } catch (ReflectiveOperationException e) {
+            plugin.getLogger().log(Level.WARNING, "Could not handle RoyalSkyblock's profile change", e);
+        }
+    }
+
+    // Installed but not running: nobody's profile can be told, and inventories and balances are not the ones
+    // players get back once it runs. Everything waits until then.
+    private boolean down() {
+        Plugin skyblock = plugin.getServer().getPluginManager().getPlugin(PLUGIN);
+        return skyblock != null && !skyblock.isEnabled();
     }
 
     @EventHandler
@@ -129,7 +149,7 @@ public final class SkyblockProfiles implements Listener, Profiles {
     public boolean blocked(UUID player, Action action) {
         Method ask = featureBlocked;
         if (ask == null) {
-            return false;
+            return down();
         }
         try {
             return (boolean) ask.invoke(null, player, AuctionPreActionEvent.feature(action));
@@ -146,7 +166,7 @@ public final class SkyblockProfiles implements Listener, Profiles {
     @Override
     public Set<UUID> payable() {
         if (featureBlocked == null) {
-            return null;
+            return down() ? Set.of() : null;
         }
         Set<UUID> out = new HashSet<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
@@ -159,6 +179,9 @@ public final class SkyblockProfiles implements Listener, Profiles {
 
     @Override
     public boolean payable(UUID player) {
-        return featureBlocked == null || (Bukkit.getPlayer(player) != null && !blocked(player, Action.COLLECT));
+        if (featureBlocked == null) {
+            return !down();
+        }
+        return Bukkit.getPlayer(player) != null && !blocked(player, Action.COLLECT);
     }
 }

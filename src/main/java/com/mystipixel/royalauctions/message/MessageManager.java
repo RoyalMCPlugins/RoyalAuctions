@@ -1,6 +1,7 @@
 package com.mystipixel.royalauctions.message;
 
 import com.mystipixel.royalauctions.util.Text;
+import org.bukkit.configuration.file.YamlConfiguration;
 import com.mystipixel.royalcommon.config.BadYamlException;
 import com.mystipixel.royalcommon.config.ConfigFile;
 import net.kyori.adventure.text.Component;
@@ -28,22 +29,37 @@ public final class MessageManager {
     private FileConfiguration messages;
     private String prefix = "";
 
-    /** @throws BadYamlException when messages.yml does not parse */
-    public MessageManager(JavaPlugin plugin) throws BadYamlException {
+    /** A messages.yml that does not parse is logged, and the shipped text is used until it is fixed and reloaded. */
+    public MessageManager(JavaPlugin plugin) {
         this.file = ConfigFile.of(plugin, "messages.yml").build();
-        file.load();
-        use();
+        try {
+            file.load();
+            use(file.yaml());
+        } catch (BadYamlException e) {
+            plugin.getLogger().severe(e.getMessage() + ". The default messages are used until it is fixed.");
+            use(shipped(plugin));
+        }
+    }
+
+    private static FileConfiguration shipped(JavaPlugin plugin) {
+        try (var stream = plugin.getResource("messages.yml")) {
+            return stream == null ? new YamlConfiguration() : YamlConfiguration.loadConfiguration(
+                    new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            plugin.getLogger().warning("Could not read the default messages: " + e.getMessage());
+            return new YamlConfiguration();
+        }
     }
 
     /** Reads messages.yml again. One that does not parse is logged and returned, and the last good text stays. */
     public ConfigFile.Reload reload() {
         ConfigFile.Reload result = file.reload();
-        use();
+        if (result.ok()) use(file.yaml());
         return result;
     }
 
-    private void use() {
-        this.messages = file.yaml();
+    private void use(FileConfiguration text) {
+        this.messages = text;
         this.prefix = messages.getString("prefix", "");
     }
 

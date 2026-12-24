@@ -155,6 +155,8 @@ exchange:
   currency-unavailable: "{prefix}&cThat currency is unavailable right now. Try again later."
   # Shown when a player changes RoyalSkyblock profile while a bid, purchase, listing or claim is still going through.
   finish-first: "&cYour auction house exchange is still going through. Try again in a moment."
+  # RoyalSkyblock does not allow the auction house on the player's profile, or is not running.
+  profile-blocked: "{prefix}&cYou can't use the auction house on this profile right now."
   purchased: "{prefix}&aPurchase completed. Your item is saved in &f/ah collect&a."
   # The listed item no longer reads (a corrupt row, or data from a newer server version).
   unreadable: "{prefix}&cThat item can't be read right now, so it can't be bought or bid on."
@@ -204,6 +206,7 @@ admin:
   removed-all: "{prefix}&aTook down {count} listing(s). {skipped} were sold or busy meanwhile."
   ban-hold-item: "{prefix}&cHold the item to ban, or name it: &f/ah admin ban <item>"
   banned: "{prefix}&a{item} &acan no longer be listed. Listings already up stay."
+  unknown-item: "{prefix}&cThere is no item called &f{item}&c. Custom items need their plugin's name in front, like &fecoitems:ruby&c."
   already-banned: "{prefix}&e{item} is already banned."
   unbanned: "{prefix}&a{item} can be listed again."
   not-banned: "{prefix}&e{item} is not banned."

@@ -61,8 +61,8 @@ public final class ExternalEffectRunner {
                 try {
                     started = effect.apply();
                     if (started == null) throw new IllegalStateException("Effect for " + operation + " returned no future");
-                } catch (Exception e) {
-                    errors.accept(e);
+                } catch (Throwable e) { // an Error too, such as a method missing from another plugin
+                    errors.accept(unwrap(e));
                     callback.accept(Result.PENDING);
                     return; // Provider exceptions are ambiguous, including "threw after payment".
                 }

@@ -156,7 +156,7 @@ class GuiManagerTest {
         verify(q.service()).capture(eq(q.player()), eq(3), eq(q.item()), captured.capture());
         captured.getValue().accept(collection);
         verify(q.service()).createListing(eq(q.player()), eq(collection), eq(q.item()), eq(1000.0), eq(ListingType.BIN),
-                eq(21_600_000L), eq(AuctionCurrency.MONEY), anyDouble(), any());
+                eq(21_600_000L), eq(AuctionCurrency.MONEY), anyDouble(), any(), any());
     }
 
     @SuppressWarnings("unchecked")
@@ -168,7 +168,7 @@ class GuiManagerTest {
         verify(q.service()).capture(any(), anyInt(), any(), captured.capture());
         captured.getValue().accept(collection);
         ArgumentCaptor<Consumer<Boolean>> listed = ArgumentCaptor.forClass(Consumer.class);
-        verify(q.service()).createListing(any(), any(), any(), anyDouble(), any(), anyLong(), any(), anyDouble(), listed.capture());
+        verify(q.service()).createListing(any(), any(), any(), anyDouble(), any(), anyLong(), any(), anyDouble(), any(), listed.capture());
         listed.getValue().accept(false);
         verify(q.service()).deliver(eq(q.player()), eq(collection), any());
     }

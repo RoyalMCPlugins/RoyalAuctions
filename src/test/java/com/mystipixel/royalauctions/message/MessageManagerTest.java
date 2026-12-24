@@ -69,6 +69,10 @@ class MessageManagerTest {
         Files.writeString(folder.resolve("messages.yml"), "prefix: 'x'\n\tsold: broken\n");
         assertFalse(messages.reload().ok());
         assertEquals("&6[AH] ", messages.optional("prefix"));
-        assertThrows(com.mystipixel.royalcommon.config.BadYamlException.class, () -> new MessageManager(plugin()));
+        JavaPlugin plugin = plugin();
+        when(plugin.getResource("messages.yml")).thenAnswer(i -> new java.io.ByteArrayInputStream("prefix: shipped".getBytes()));
+        MessageManager started = new MessageManager(plugin);
+        assertFalse(started.reload().ok());
+        assertEquals("shipped", started.optional("prefix"), "a broken file at startup uses the shipped text");
     }
 }

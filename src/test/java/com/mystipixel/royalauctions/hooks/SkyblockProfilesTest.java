@@ -82,12 +82,12 @@ class SkyblockProfilesTest {
     void anUnfinishedExchangeHoldsAProfileChangeUnlessItIsForced() {
         wait = "wait";
         var asked = new ProfilePreSwitchEvent(normal, false);
-        profiles.leaving(asked);
+        profiles.hold(asked);
         assertTrue(asked.isCancelled());
         assertEquals("wait", asked.denyMessage);
-        assertTrue(left.isEmpty());
 
         var forced = new ProfilePreSwitchEvent(normal, true);
+        profiles.hold(forced);
         profiles.leaving(forced);
         assertFalse(forced.isCancelled());
         assertEquals(List.of(normal), left);
@@ -96,5 +96,15 @@ class SkyblockProfilesTest {
     @Test
     void theFeatureNamesTheAction() {
         assertEquals("auctions.bid", new AuctionPreActionEvent(normal, Action.BID, null, 5).getFeature());
+    }
+
+    @Test
+    void whileRoyalSkyblockIsInstalledButNotRunningEverythingWaits() {
+        Plugin skyblock = mock(Plugin.class);
+        when(plugin.getServer().getPluginManager().getPlugin("RoyalSkyblock")).thenReturn(skyblock);
+        profiles.connect();
+        assertTrue(profiles.blocked(normal.getUniqueId(), Action.BUY));
+        assertEquals(Set.of(), profiles.payable());
+        assertFalse(profiles.payable(normal.getUniqueId()));
     }
 }

@@ -357,7 +357,8 @@ Collection menu, so it only reaches their balance on purpose (useful with bounty
 refunds are still paid at once, and turning the option off pays out whatever is waiting.
 
 Existing installs keep their `gui/collection.yml`; copy the `earnings` slot from the bundled file to
-get the button (effect `ah_claim_earnings`, placeholder `%earnings%`).
+get the button (effect `ah_claim_earnings`, placeholder `%earnings%`). The same goes for `collect-all`
+(effect `ah_claim_all`), which takes every item there is room for.
 
 ## Sale tax
 
@@ -391,7 +392,9 @@ is kept out of every action, not only out of the `/ah` command. `auctions.sell`,
   join or change profile.
 - A player can't change profile while a bid, purchase, listing or claim of theirs is still going through.
 - Taking an item out of an inventory, or putting one in, counts as done once RoyalSkyblock has saved the
-  profile, so a crash can't copy or lose it.
+  profile, so a crash can't copy or lose it. If the save fails, the item is moved back.
+- After a payment RoyalSkyblock is asked to save as well, for economies that keep balances in the profile.
+- While RoyalSkyblock is installed but not running, nobody can use the auction house and payouts wait.
 
 ## Mayor fee discounts
 

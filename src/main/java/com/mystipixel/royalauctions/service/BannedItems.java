@@ -3,6 +3,7 @@ package com.mystipixel.royalauctions.service;
 import com.mystipixel.royalauctions.category.CategoryManager;
 import com.mystipixel.royalauctions.config.PluginConfig;
 import com.mystipixel.royalauctions.data.AuctionDatabase;
+import org.bukkit.Material;
 import org.bukkit.block.Container;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BlockStateMeta;
@@ -54,6 +55,12 @@ public final class BannedItems {
         boolean removed = db.unbanItem(normal(key));
         refresh();
         return removed;
+    }
+
+    /** False for a vanilla item that doesn't exist, such as a typo. Other plugins' items can't be told. */
+    public boolean known(String key) {
+        String normal = normal(key);
+        return !normal.startsWith("minecraft:") || Material.matchMaterial(normal) != null;
     }
 
     /** Every banned key, sorted. */

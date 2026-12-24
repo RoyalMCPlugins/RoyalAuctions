@@ -12,6 +12,7 @@ import com.mystipixel.royalauctions.data.Listing;
 import com.mystipixel.royalauctions.data.ListingStatus;
 import com.mystipixel.royalauctions.data.ListingType;
 import com.mystipixel.royalauctions.data.SortOrder;
+import com.mystipixel.royalauctions.data.TaxTerms;
 import com.mystipixel.royalauctions.gui.menu.MenuManager;
 import com.mystipixel.royalauctions.gui.menu.MenuTemplate;
 import com.mystipixel.royalauctions.hooks.VaultHook;
@@ -309,7 +310,7 @@ public final class GuiManager {
         long durationMillis = config.durationMillisFor(s.durationHours());
         s.busy(true);
         service.createListing(player, s.collectionId(), item, price, type, durationMillis, s.currency(),
-                s.feeMultiplier(), listed -> {
+                s.feeMultiplier(), s.tax(), listed -> {
             s.busy(false);
             if (createSessions.get(uuid) != s) return;
             if (listed) {
@@ -376,11 +377,12 @@ public final class GuiManager {
         long duration = config.durationMillisFor(hours);
         // read now, on the main thread; the listing is made after the item is in custody
         double feeMultiplier = service.feeMultiplier(player);
+        TaxTerms tax = service.taxTerms(player, currency);
         try {
             service.capture(player, slot, item, collection -> {
                 if (collection == null) { quickSales.remove(seller); done.accept(false); return; }
                 try {
-                    service.createListing(player, collection, item, price, type, duration, currency, feeMultiplier, listed -> {
+                    service.createListing(player, collection, item, price, type, duration, currency, feeMultiplier, tax, listed -> {
                         quickSales.remove(seller);
                         if (listed) done.accept(true);
                         else service.deliver(player, collection, () -> done.accept(false));

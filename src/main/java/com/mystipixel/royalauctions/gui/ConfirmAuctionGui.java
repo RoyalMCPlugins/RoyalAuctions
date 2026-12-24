@@ -38,6 +38,7 @@ public final class ConfirmAuctionGui extends CreateFlowGui {
         double fee = manager.service().listingFee(currency, s.price(), s.feeMultiplier());
 
         TaxTerms tax = manager.service().taxTerms(player, currency);
+        s.tax(tax);
         template.applyStatic(inventory, Map.of(
                 "type", manager.t(auction ? "type.auction-plain" : "type.bin-plain"),
                 "price", manager.format(currency, s.price()),

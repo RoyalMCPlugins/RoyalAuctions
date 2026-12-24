@@ -103,12 +103,12 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
     public void onEnable() {
         try {
             configFile.load();
-            this.messages = new MessageManager(this);
         } catch (BadYamlException e) {
             // never on the shipped defaults instead: those would open an empty SQLite auction house beside a MySQL one
             Startup.fail(this, "Could not read the configuration", e);
             return;
         }
+        this.messages = new MessageManager(this);
         this.config = new PluginConfig(this);
         validateConfig();
         this.vault = new VaultHook();
@@ -194,7 +194,11 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
                     + config.taxMayorMax() : "") + ".");
         }
         SkyblockSave skyblockSave = new SkyblockSave(getLogger());
-        service.saver(player -> skyblockSave.saveNowAsync(player.getUniqueId()));
+        // a RoyalSkyblock too old to confirm a save answers false after starting one
+        service.saver(player -> skyblockSave.saveNowAsync(player.getUniqueId())
+                .thenApply(saved -> saved || !skyblockSave.canConfirm()));
+        // economies that keep their data in eco are saved with the profile; does nothing without RoyalSkyblock
+        service.balanceSaver(skyblockSave::saveNow);
         SkyblockProfiles profiles = new SkyblockProfiles(this,
                 player -> service.busy(player.getUniqueId()) ? messages.text("exchange.finish-first") : null,
                 player -> guiManager.leaveCreateSession(player));

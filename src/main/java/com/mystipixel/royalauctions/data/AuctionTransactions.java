@@ -429,7 +429,8 @@ public final class AuctionTransactions {
                 // Listed explicitly rather than state<>'DONE', so the (state,...) index skips the
                 // ever-growing history of finished operations instead of scanning it.
                 "SELECT * FROM ra_operations WHERE state IN ('PREPARED','APPLYING','APPLIED','FAILED','READY') "
-                        + "ORDER BY created_at,id LIMIT ? OFFSET ?", limit, offset); ResultSet rs = ps.executeQuery()) {
+                        // payouts merely waiting for their owner come after what staff may have to resolve
+                        + "ORDER BY CASE WHEN state='READY' THEN 1 ELSE 0 END,created_at,id LIMIT ? OFFSET ?", limit, offset); ResultSet rs = ps.executeQuery()) {
             List<Operation> out = new ArrayList<>(); while (rs.next()) out.add(operation(rs)); return out;
         }
     }

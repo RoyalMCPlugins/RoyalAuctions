@@ -393,7 +393,7 @@ class CurrencyExchangeTest {
         List<Boolean> listed = new ArrayList<>();
         try (var serialization = mockStatic(ItemSerialization.class,
                 call -> call.getMethod().getName().equals("serialize") ? bytes : call.callRealMethod())) {
-            service.createListing(seller, captured.collection(), item, 100, ListingType.BIN, 60_000, "tokens", shown, listed::add);
+            service.createListing(seller, captured.collection(), item, 100, ListingType.BIN, 60_000, "tokens", shown, null, listed::add);
         }
         assertEquals(List.of(true), listed);
         assertEquals("withdraw " + sellerId + " 4.0", tokens.calls.getLast(), "3.5 rounded up to whole tokens");

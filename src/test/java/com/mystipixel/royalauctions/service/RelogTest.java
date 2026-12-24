@@ -258,4 +258,61 @@ class RelogTest {
         assertEquals(List.of("reopen"), done);
         assertFalse(service.busy(id));
     }
+
+    @Test void aClaimWhoseSaveFailedIsTakenBack() throws Exception {
+        service.saver(player -> java.util.concurrent.CompletableFuture.completedFuture(false));
+        UUID collection = stored(id);
+        when(held.getInventory().containsAtLeast(any(), anyInt())).thenReturn(true);
+        when(held.getInventory().removeItem(any(ItemStack[].class))).thenReturn(new HashMap<>());
+        service.claimById(held, collection, () -> {});
+        verify(held.getInventory()).removeItem(item);
+        assertEquals(1, db.collectionItems(id).size());
+        assertTrue(db.transactions().pending(50).isEmpty());
+        assertFalse(service.busy(id));
+    }
+    @Test void aClaimThatCannotBeTakenBackIsHeld() throws Exception {
+        service.saver(player -> java.util.concurrent.CompletableFuture.completedFuture(false));
+        service.claimById(held, stored(id), () -> {});
+        assertEquals(AuctionTransactions.State.APPLYING, db.transactions().pending(50).getFirst().state());
+        assertFalse(service.busy(id));
+    }
+    @Test void aCaptureWhoseSaveFailedGivesTheItemBack() throws Exception {
+        service.saver(player -> java.util.concurrent.CompletableFuture.completedFuture(false));
+        when(held.getInventory().getItem(4)).thenReturn(item, (ItemStack) null);
+        List<UUID> done = new ArrayList<>();
+        service.capture(held, 4, item, done::add);
+        verify(held.getInventory()).setItem(4, item);
+        assertEquals(Collections.singletonList(null), done);
+        assertTrue(db.collectionItems(id).isEmpty());
+        assertTrue(db.transactions().pending(50).isEmpty());
+    }
+    @Test void movedMoneyAsksForAProfileSave() throws Exception {
+        List<UUID> saves = new ArrayList<>(); service.balanceSaver(saves::add);
+        when(vault.deposit(any(), anyDouble())).thenReturn(true);
+        service.purchase(held, listed(ListingType.BIN), () -> {});
+        service.recover();
+        assertEquals(List.of(id, sellerId), saves);
+    }
+    @Test void aProfileThatMayNotBuyIsNeverCharged() throws Exception {
+        Profiles blocked = mock(Profiles.class); service.profiles(blocked);
+        // allowed when asked, changed by force before the charge
+        when(blocked.blocked(id, com.mystipixel.royalauctions.api.AuctionPreActionEvent.Action.BUY)).thenReturn(false, true);
+        service.purchase(held, listed(ListingType.BIN), () -> {});
+        verify(vault, never()).withdraw(any(), anyDouble());
+        assertFalse(service.busy(id));
+    }
+    @Test void anErrorInAnEconomyPluginDoesNotBlockProfileChanges() throws Exception {
+        when(vault.withdraw(any(), anyDouble())).thenThrow(new NoSuchMethodError("gone"));
+        service.purchase(held, listed(ListingType.BIN), () -> {});
+        assertFalse(service.busy(id));
+        assertEquals(AuctionTransactions.State.APPLYING, db.transactions().pending(50).getFirst().state());
+    }
+    @Test void collectAllWithoutRoomWritesNothing() throws Exception {
+        stored(id);
+        when(held.getInventory().getStorageContents()).thenReturn(new ItemStack[0]);
+        List<String> done = new ArrayList<>();
+        service.claimAll(held, () -> done.add("a")); service.claimAll(held, () -> done.add("b"));
+        assertEquals(List.of("a", "b"), done);
+        verify(held.getInventory(), never()).addItem(any(ItemStack[].class));
+    }
 }
