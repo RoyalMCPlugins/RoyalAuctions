@@ -413,7 +413,7 @@ public final class AuctionService {
             try {
                 var r = transactions.reserveCapture(owner, name, bytes, worker);
                 effects.executeAsync(r.operation().id(), () -> {
-                    if (!Players.isCurrent(player) || !expected.equals(player.getInventory().getItem(slot))) return REFUSED;
+                    if (!Players.isCurrent(player) || profiles.blocked(owner, Action.SELL) || !expected.equals(player.getInventory().getItem(slot))) return REFUSED;
                     player.getInventory().setItem(slot, null);
                     return saved(player, () -> {
                         ItemStack now = player.getInventory().getItem(slot);
@@ -637,7 +637,8 @@ public final class AuctionService {
                     }
                     if (!hasRoom(player, item)) { if (!quiet) messages.send(player, "collection.full-inventory"); return REFUSED; }
                     // On the main thread, capacity cannot change between the check and the add.
-                    if (!player.getInventory().addItem(item).isEmpty())
+                    // A copy, because adding changes the amount of the stack it is given and the undo needs all of it.
+                    if (!player.getInventory().addItem(item.clone()).isEmpty())
                         throw new IllegalStateException("Partial inventory delivery; reconcile " + r.operation().id());
                     return saved(player, () -> player.getInventory().containsAtLeast(item, item.getAmount())
                             && player.getInventory().removeItem(item.clone()).isEmpty());

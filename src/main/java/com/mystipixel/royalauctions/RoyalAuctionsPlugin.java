@@ -194,9 +194,11 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
                     + config.taxMayorMax() : "") + ".");
         }
         SkyblockSave skyblockSave = new SkyblockSave(getLogger());
-        // a RoyalSkyblock too old to confirm a save answers false after starting one
-        service.saver(player -> skyblockSave.saveNowAsync(player.getUniqueId())
-                .thenApply(saved -> saved || !skyblockSave.canConfirm()));
+        service.saver(player -> {
+            // a running RoyalSkyblock too old to confirm a save answers false after starting one
+            boolean cannotTell = skyblockSave.isActive() && !skyblockSave.canConfirm();
+            return skyblockSave.saveNowAsync(player.getUniqueId()).thenApply(saved -> saved || cannotTell);
+        });
         // economies that keep their data in eco are saved with the profile; does nothing without RoyalSkyblock
         service.balanceSaver(skyblockSave::saveNow);
         SkyblockProfiles profiles = new SkyblockProfiles(this,

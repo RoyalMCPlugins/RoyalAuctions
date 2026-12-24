@@ -315,4 +315,32 @@ class RelogTest {
         assertEquals(List.of("a", "b"), done);
         verify(held.getInventory(), never()).addItem(any(ItemStack[].class));
     }
+
+    // a stack whose copies have an amount of their own, as real ones do
+    ItemStack stack(int amount) {
+        ItemStack stack = mock(ItemStack.class);
+        int[] now = {amount};
+        when(stack.getAmount()).thenAnswer(i -> now[0]);
+        when(stack.getMaxStackSize()).thenReturn(64);
+        doAnswer(i -> now[0] = i.getArgument(0)).when(stack).setAmount(anyInt());
+        when(stack.clone()).thenAnswer(i -> stack(now[0]));
+        return stack;
+    }
+    @Test void takingAClaimBackRemovesTheWholeStack() throws Exception {
+        service.saver(player -> java.util.concurrent.CompletableFuture.completedFuture(false));
+        UUID collection = stored(id);
+        item = stack(64);
+        // Bukkit lowers the amount of the stack it is given when part of it tops up another stack
+        when(held.getInventory().addItem(any(ItemStack[].class))).thenAnswer(i -> {
+            ((ItemStack) i.getArgument(0)).setAmount(1); return new HashMap<>();
+        });
+        when(held.getInventory().containsAtLeast(any(), anyInt())).thenReturn(true);
+        List<Integer> removed = new ArrayList<>();
+        when(held.getInventory().removeItem(any(ItemStack[].class))).thenAnswer(i -> {
+            removed.add(((ItemStack) i.getArgument(0)).getAmount()); return new HashMap<>();
+        });
+        service.claimById(held, collection, () -> {});
+        assertEquals(List.of(64), removed);
+        assertEquals(1, db.collectionItems(id).size());
+    }
 }
