@@ -39,6 +39,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
+import com.mystipixel.royalauctions.hooks.SkyblockProfiles;
+import com.mystipixel.royalcommon.hooks.MayorsModifiers;
+import com.mystipixel.royalcommon.hooks.SkyblockSave;
 import org.bstats.bukkit.Metrics;
 import org.bstats.charts.SimplePie;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -157,18 +160,23 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
-        com.mystipixel.royalauctions.hooks.RoyalMayorsBridge mayors =
-                new com.mystipixel.royalauctions.hooks.RoyalMayorsBridge(getLogger());
-        service.feeModifier(player -> mayors.multiplier(player,
-                com.mystipixel.royalauctions.hooks.RoyalMayorsBridge.FEE_KEY));
-        service.taxModifier(player -> mayors.multiplier(player,
-                com.mystipixel.royalauctions.hooks.RoyalMayorsBridge.TAX_KEY));
-        if (com.mystipixel.royalauctions.hooks.RoyalMayorsBridge.installed()) {
+        MayorsModifiers mayors = new MayorsModifiers(getLogger());
+        service.feeModifier(player -> mayors.multiplier(player, "auction_fee"));
+        service.taxModifier(player -> mayors.multiplier(player, "auction_tax"));
+        if (getServer().getPluginManager().getPlugin("RoyalMayors") != null) {
             getLogger().info("RoyalMayors detected: mayor perks can change listing fees, within "
                     + config.feeMayorMin() + " to " + config.feeMayorMax() + " of the configured fee"
                     + (config.taxEnabled() ? ", and the sale tax, within " + config.taxMayorMin() + " to "
                     + config.taxMayorMax() : "") + ".");
         }
+        SkyblockSave skyblockSave = new SkyblockSave(getLogger());
+        service.saver(player -> skyblockSave.saveNowAsync(player.getUniqueId()));
+        SkyblockProfiles profiles = new SkyblockProfiles(this,
+                player -> service.busy(player.getUniqueId()) ? messages.text("exchange.finish-first") : null,
+                player -> guiManager.leaveCreateSession(player));
+        service.profiles(profiles);
+        getServer().getPluginManager().registerEvents(profiles, this);
+        profiles.connect();
         // Bukkit cancels this main-thread task on disable. No async Vault calls.
         getServer().getScheduler().runTaskTimer(this, service::retryPayments, 600L, 600L);
         this.menus = new MenuManager(this);
@@ -204,7 +212,10 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         schedulePruneTask();
         // Timers only enqueue: the work runs on the plugin's own database threads, which shutdown
         // waits for, instead of Bukkit async tasks that could still be running as storage closes.
-        recoveryTask = getServer().getScheduler().runTaskTimer(this, () -> workers.async(service::recover), 1L, 100L);
+        recoveryTask = getServer().getScheduler().runTaskTimer(this, () -> {
+            var payable = profiles.payable(); // read here: it asks about online players
+            workers.async(() -> service.recover(payable));
+        }, 1L, 100L);
         service.refreshActiveCount();
 
         // eco plugins register their items in a delayed task, so the audit and category repair wait;
@@ -311,6 +322,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         if (recoveryTask != null) recoveryTask.cancel();
         if (eventPollTask != null) eventPollTask.cancel();
         // Finish (or durably decline) every in-flight exchange before storage closes.
+        if (service != null) service.finishSaves();
         if (workers != null) workers.shutdown(SHUTDOWN_WAIT_MILLIS);
         if (service != null) service.releaseLeases();
         // Create-session items are already durable. Do not duplicate pending listings on shutdown.

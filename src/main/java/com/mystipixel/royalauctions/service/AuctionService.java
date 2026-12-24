@@ -1,6 +1,8 @@
 package com.mystipixel.royalauctions.service;
 
 import com.mystipixel.royalauctions.api.AuctionCurrency;
+import com.mystipixel.royalauctions.api.AuctionPreActionEvent;
+import com.mystipixel.royalauctions.api.AuctionPreActionEvent.Action;
 import com.mystipixel.royalauctions.api.AuctionSoldEvent;
 import com.mystipixel.royalauctions.category.CategoryManager;
 import com.mystipixel.royalauctions.config.PluginConfig;
@@ -54,12 +56,58 @@ public final class AuctionService {
     private volatile java.util.function.ToDoubleFunction<UUID> feeModifier = player -> 1.0;
     // RoyalMayors' auction_tax multiplier, likewise
     private volatile java.util.function.ToDoubleFunction<UUID> taxModifier = player -> 1.0;
+    private volatile Profiles profiles = Profiles.NONE;
+    // writes a player's inventory for good; completes once that is done, false when it could not be confirmed
+    private volatile java.util.function.Function<Player, CompletableFuture<Boolean>> saver = player -> {
+        player.saveData();
+        return CompletableFuture.completedFuture(true);
+    };
+    private static final long SAVE_WAIT_SECONDS = 10;
+    private final Set<CompletableFuture<Boolean>> pendingSaves = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    // exchanges each player has under way; main thread only
+    private final Map<UUID, Integer> unfinished = new HashMap<>();
     private long lastRecoveryWarning;
     private volatile int activeCache;
     private Consumer<UUID> eventReady = id -> {};
     private volatile Lease lease;
 
     public void eventNotifier(Consumer<UUID> notifier) { this.eventReady = notifier; }
+    public void profiles(Profiles profiles) { this.profiles = profiles; }
+    public void saver(java.util.function.Function<Player, CompletableFuture<Boolean>> saver) { this.saver = saver; }
+
+    /** Whether an exchange of this player's is still under way. Main thread. */
+    public boolean busy(UUID player) { return unfinished.containsKey(player); }
+    // The returned task marks the exchange finished; running it again does nothing. Main thread.
+    private Runnable started(UUID player) {
+        unfinished.merge(player, 1, Integer::sum);
+        AtomicBoolean open = new AtomicBoolean(true);
+        return () -> { if (open.getAndSet(false)) unfinished.computeIfPresent(player, (id, n) -> n == 1 ? null : n - 1); };
+    }
+
+    /** Asks other plugins (RoyalSkyblock's gamemodes) whether the player may; whoever refuses tells them why. Main thread. */
+    public boolean allowed(Player player, Action action) { return allowed(player, action, null, 0); }
+    private boolean allowed(Player player, Action action, Listing listing, double amount) {
+        var event = new AuctionPreActionEvent(player, action, listing, amount);
+        Bukkit.getPluginManager().callEvent(event);
+        return !event.isCancelled();
+    }
+
+    // Completes true once the inventory change just made is stored, so the journal never gets ahead of the
+    // inventory: a crash in between leaves the exchange for /ah recovery instead of copying or losing the item.
+    // An unconfirmed save counts as done too, since the change itself was made.
+    private CompletableFuture<Boolean> saved(Player player) {
+        CompletableFuture<Boolean> save = saver.apply(player).copy()
+                .completeOnTimeout(false, SAVE_WAIT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
+        pendingSaves.add(save);
+        save.whenComplete((ok, failure) -> pendingSaves.remove(save));
+        return workers.track(save.handle((ok, failure) -> true));
+    }
+    /**
+     * Stops waiting for saves that would be confirmed on the main thread. Call from onDisable before the
+     * workers stop: the server stops normally, so every inventory is saved after this.
+     */
+    public void finishSaves() { for (var save : List.copyOf(pendingSaves)) save.complete(true); }
+
     /** Servers sharing a database take turns at the expiry sweep and pruning through this lease. */
     public void lease(Lease lease) { this.lease = lease; }
     /** Takes or renews the job's lease; true when this server should run the job now. Database thread. */
@@ -191,13 +239,16 @@ public final class AuctionService {
 
     public void placeBid(Player bidder, Listing shown, double amount, Runnable onDone) {
         String currency = shown.currency();
-        if (vetoed(bidder, shown) || unpayable(bidder, currency, amount)) { onDone.run(); return; }
+        if (vetoed(bidder, shown) || unpayable(bidder, currency, amount)
+                || !allowed(bidder, Action.BID, shown, amount)) { onDone.run(); return; }
         UUID player = bidder.getUniqueId(); String name = bidder.getName();
+        Runnable finished = started(player);
         async(() -> {
             try {
                 var reserved = transactions.reserveBid(shown.id(), player, name, amount, current -> bidIncrement(currency, current), config.antiSnipeMillis(), worker);
                 UUID id = reserved.operation().id();
                 effects.executeAsync(id, () -> debit(bidder, currency, amount, id), outcome -> {
+                    finished.run();
                     result(bidder, id, outcome);
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         Listing l = reserved.listing();
@@ -211,19 +262,22 @@ public final class AuctionService {
                     }
                     if (Players.isCurrent(bidder)) onDone.run();
                 });
-            } catch (Exception e) { sync(() -> { failure(bidder, e, currency); if (Players.isCurrent(bidder)) onDone.run(); }); }
+            } catch (Exception e) { sync(() -> { finished.run(); failure(bidder, e, currency); if (Players.isCurrent(bidder)) onDone.run(); }); }
         });
     }
 
     public void purchase(Player buyer, Listing shown, Runnable onDone) {
         String currency = shown.currency();
-        if (vetoed(buyer, shown) || unavailable(buyer, currency)) { onDone.run(); return; }
+        if (vetoed(buyer, shown) || unavailable(buyer, currency)
+                || !allowed(buyer, Action.BUY, shown, shown.price())) { onDone.run(); return; }
         UUID player = buyer.getUniqueId(); String name = buyer.getName();
+        Runnable finished = started(player);
         async(() -> {
             try {
                 var reserved = transactions.reserveBuy(shown.id(), player, name, shown.price(), worker);
                 UUID id = reserved.operation().id();
                 effects.executeAsync(id, () -> debit(buyer, currency, reserved.operation().amount(), id), outcome -> {
+                    finished.run();
                     result(buyer, id, outcome);
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         Listing l = reserved.listing();
@@ -232,14 +286,14 @@ public final class AuctionService {
                         // after a relog, or without room, the purchase simply stays in the collection
                         if (config.instantDeliver() && Players.isCurrent(buyer) && fits(buyer, l)) {
                             // the claim tells the buyer what they received; "saved in /ah collect" would contradict it
-                            claimById(buyer, settlementId(l.id()), () -> { if (Players.isCurrent(buyer)) onDone.run(); });
+                            deliver(buyer, settlementId(l.id()), () -> { if (Players.isCurrent(buyer)) onDone.run(); });
                         } else {
                             tell(buyer, "exchange.purchased");
                             if (Players.isCurrent(buyer)) onDone.run();
                         }
                     } else if (Players.isCurrent(buyer)) onDone.run();
                 });
-            } catch (Exception e) { sync(() -> { failure(buyer, e); if (Players.isCurrent(buyer)) onDone.run(); }); }
+            } catch (Exception e) { sync(() -> { finished.run(); failure(buyer, e); if (Players.isCurrent(buyer)) onDone.run(); }); }
         });
     }
     /** A purchase applied outside its own callback (recovery, a resolution from the console) concludes its sale. */
@@ -295,19 +349,20 @@ public final class AuctionService {
     public void capture(Player player, int slot, ItemStack expected, Consumer<UUID> completed) {
         UUID owner = player.getUniqueId(); String name = player.getName();
         byte[] bytes = ItemSerialization.serialize(expected);
+        Runnable finished = started(owner);
         async(() -> {
             try {
                 var r = transactions.reserveCapture(owner, name, bytes, worker);
-                effects.execute(r.operation().id(), () -> {
-                    if (!Players.isCurrent(player) || !expected.equals(player.getInventory().getItem(slot))) return false;
+                effects.executeAsync(r.operation().id(), () -> {
+                    if (!Players.isCurrent(player) || !expected.equals(player.getInventory().getItem(slot))) return REFUSED;
                     player.getInventory().setItem(slot, null);
-                    player.saveData();
-                    return true;
+                    return saved(player);
                 }, outcome -> {
+                    finished.run();
                     result(player, r.operation().id(), outcome);
                     completed.accept(outcome == ExternalEffectRunner.Result.COMPLETED ? r.operation().collection() : null);
                 });
-            } catch (Exception e) { sync(() -> { failure(player, e); completed.accept(null); }); }
+            } catch (Exception e) { sync(() -> { finished.run(); failure(player, e); completed.accept(null); }); }
         });
     }
 
@@ -401,11 +456,13 @@ public final class AuctionService {
         double fee = listingFee(currency, price, feeMultiplier);
         int limit = listingLimit(seller);
         TaxTerms tax = taxTerms(seller, currency);
+        Runnable finished = started(seller.getUniqueId());
         async(() -> {
             try {
                 var reserved = transactions.reserveCreate(listing, collection, fee, limit, worker, tax);
                 UUID id = reserved.operation().id();
                 effects.executeAsync(id, () -> debit(seller, currency, fee, id), outcome -> {
+                    finished.run();
                     result(seller, id, outcome);
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         messages.send(seller, "sell.success", itemName, "price", format(currency, price), "fee", format(currency, fee));
@@ -417,7 +474,7 @@ public final class AuctionService {
                     // Even a pending operation retains the item in durable custody. The session is closed.
                     completed.accept(outcome != ExternalEffectRunner.Result.DECLINED);
                 });
-            } catch (Exception e) { sync(() -> { failure(seller, e); completed.accept(false); }); }
+            } catch (Exception e) { sync(() -> { finished.run(); failure(seller, e); completed.accept(false); }); }
         });
     }
 
@@ -451,14 +508,27 @@ public final class AuctionService {
     }
 
     public void claim(Player player, CollectionItem item, Runnable onDone) { claimById(player, item.id(), onDone); }
+    /** The player asks for an item in their collection. Main thread. */
     public void claimById(Player player, UUID id, Runnable onDone) {
+        if (!allowed(player, Action.COLLECT)) { onDone.run(); return; }
+        deliver(player, id, onDone);
+    }
+    private static final CompletableFuture<Boolean> REFUSED = CompletableFuture.completedFuture(false);
+    /**
+     * Hands an item in the collection to its owner without them asking for it: a purchase, or an item whose
+     * listing was refused. It stays in the collection when their profile may not collect. Main thread.
+     */
+    public void deliver(Player player, UUID id, Runnable onDone) {
         UUID owner = player.getUniqueId(); String name = player.getName();
+        Runnable finished = started(owner);
         async(() -> {
             try {
                 var r = transactions.reserveClaim(id, owner, name, worker);
-                effects.execute(r.operation().id(), () -> {
+                effects.executeAsync(r.operation().id(), () -> {
                     // a dead player's inventory is already dropped; added now, the item would vanish on respawn
-                    if (!Players.isCurrent(player) || player.isDead()) return false;
+                    if (!Players.isCurrent(player) || player.isDead()) return REFUSED;
+                    // asked again here: the profile may have changed since
+                    if (profiles.blocked(owner, Action.COLLECT)) return REFUSED;
                     ItemStack item;
                     try { item = r.item().item(); }
                     catch (RuntimeException | LinkageError unreadable) {
@@ -466,20 +536,20 @@ public final class AuctionService {
                         plugin.getLogger().warning("Collection item " + id + " of " + name + " no longer reads ("
                                 + unreadable.getClass().getSimpleName() + "); it stays in the collection");
                         messages.send(player, "collection.unreadable");
-                        return false;
+                        return REFUSED;
                     }
-                    if (!hasRoom(player, item)) { messages.send(player, "collection.full-inventory"); return false; }
+                    if (!hasRoom(player, item)) { messages.send(player, "collection.full-inventory"); return REFUSED; }
                     // On the main thread, capacity cannot change between the check and the add.
                     if (!player.getInventory().addItem(item).isEmpty())
                         throw new IllegalStateException("Partial inventory delivery; reconcile " + r.operation().id());
-                    player.saveData();
-                    return true;
+                    return saved(player);
                 }, outcome -> {
+                    finished.run();
                     result(player, r.operation().id(), outcome);
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) messages.send(player, "collection.claimed", r.item().item().effectiveName());
                     if (Players.isCurrent(player)) onDone.run();
                 });
-            } catch (Exception e) { sync(() -> { failure(player, e); if (Players.isCurrent(player)) onDone.run(); }); }
+            } catch (Exception e) { sync(() -> { finished.run(); failure(player, e); if (Players.isCurrent(player)) onDone.run(); }); }
         });
     }
     // whether the listed item can go straight into the buyer's inventory; an unreadable item waits in collection
@@ -692,7 +762,9 @@ public final class AuctionService {
         }
     }
     /** Complete safe database-only work; retry only payouts confirmed not to have moved money. */
-    public void recover() {
+    public void recover() { recover(null); }
+    /** {@code payable}: who may be paid now ({@link Profiles#payable()}, read on the main thread); null for everyone. */
+    public void recover(Set<UUID> payable) {
         if (workers.closing() || !recovering.compareAndSet(false, true)) return;
         try {
             transactions.heartbeat(worker);
@@ -701,7 +773,7 @@ public final class AuctionService {
                 int held = transactions.heldCount();
                 if (held > 0) plugin.getLogger().warning(held + " auction exchange(s) need review. Use /ah recovery; uncertain external effects are held, never automatically repeated.");
             }
-            for (var o : transactions.recoverable(50, config.manualEarnings())) {
+            for (var o : transactions.recoverable(50, config.manualEarnings(), payable)) {
                 try {
                     switch (o.state()) {
                         case APPLIED, FAILED -> {
@@ -733,7 +805,8 @@ public final class AuctionService {
         effects.executeAsync(o.id(), () -> {
             // Never another currency: a payout whose currency is gone is declined and stays owed.
             AuctionCurrency provider = currencies.get(o.currency());
-            if (provider == null) return CompletableFuture.completedFuture(false);
+            // Nor to a profile that may not have it: declined, it waits until the player is on another one.
+            if (provider == null || !profiles.payable(o.player())) return REFUSED;
             return workers.track(provider.deposit(o.player(), o.amount(), o.id()));
         }, outcome -> {
             if (outcome == ExternalEffectRunner.Result.COMPLETED) eventReady.accept(o.player());
@@ -781,6 +854,7 @@ public final class AuctionService {
 
     /** Pay out every sale waiting for this player; {@code onDone} runs once all have finished. */
     public void claimEarnings(Player player, Runnable onDone) {
+        if (!allowed(player, Action.COLLECT)) { onDone.run(); return; }
         UUID seller = player.getUniqueId();
         async(() -> {
             try {

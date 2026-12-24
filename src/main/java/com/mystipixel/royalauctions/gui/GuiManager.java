@@ -2,6 +2,7 @@ package com.mystipixel.royalauctions.gui;
 
 import com.mystipixel.royalauctions.api.AuctionCurrency;
 import com.mystipixel.royalauctions.api.AuctionMenus;
+import com.mystipixel.royalauctions.api.AuctionPreActionEvent.Action;
 import com.mystipixel.royalauctions.data.CollectionItem;
 import com.mystipixel.royalauctions.category.CategoryManager;
 import com.mystipixel.royalauctions.config.PluginConfig;
@@ -297,6 +298,11 @@ public final class GuiManager {
             openCreate(player);
             return;
         }
+        // asked again: the profile may have changed since the item went in
+        if (!service.allowed(player, Action.SELL)) {
+            openCreate(player);
+            return;
+        }
         ItemStack item = s.item();
         double price = s.price();
         ListingType type = s.type();
@@ -358,6 +364,7 @@ public final class GuiManager {
             done.accept(false);
             return;
         }
+        if (!service.allowed(player, Action.SELL)) { done.accept(false); return; }
         UUID seller = player.getUniqueId();
         // Each attempt journals a capture before the slot check.
         if (!quickSales.add(seller)) { done.accept(false); return; }
@@ -371,7 +378,7 @@ public final class GuiManager {
                     service.createListing(player, collection, item, price, type, duration, currency, feeMultiplier, listed -> {
                         quickSales.remove(seller);
                         if (listed) done.accept(true);
-                        else service.claimById(player, collection, () -> done.accept(false));
+                        else service.deliver(player, collection, () -> done.accept(false));
                     });
                 } catch (RuntimeException e) {
                     quickSales.remove(seller);
@@ -420,6 +427,7 @@ public final class GuiManager {
         CreateSession s = createSessions.get(player.getUniqueId());
         if (s == null || s.busy() || s.hasItem()) return;
         if (config.isUntradeable(expected)) { messages.send(player, "sell.untradeable"); return; }
+        if (!service.allowed(player, Action.SELL)) return;
         s.busy(true);
         service.capture(player, slot, expected, id -> {
             s.busy(false);
@@ -444,13 +452,21 @@ public final class GuiManager {
         if (s == null || s.busy() || s.collectionId() == null) return;
         UUID id = s.collectionId();
         s.collectionId(null); s.item(null);
-        service.claimById(player, id, () -> { if (Players.isCurrent(player)) openCreate(player); });
+        service.deliver(player, id, () -> { if (Players.isCurrent(player)) openCreate(player); });
+    }
+    /**
+     * The player is changing profile: the item in the create screen stays in the collection, because the menu
+     * closing would hand it to the profile they are going to.
+     */
+    public void leaveCreateSession(Player player) {
+        CreateSession s = createSessions.remove(player.getUniqueId());
+        if (s != null && s.collectionId() != null) messages.send(player, "collection.waiting");
     }
     public void endCreateSession(Player player, boolean refund) {
         CreateSession s = createSessions.remove(player.getUniqueId());
         // a dead player's item stays in /ah collect: their inventory was already dropped
         if (s != null && refund && s.collectionId() != null && !s.busy() && player.isOnline() && !player.isDead()) {
-            service.claimById(player, s.collectionId(), () -> {});
+            service.deliver(player, s.collectionId(), () -> {});
         }
     }
 

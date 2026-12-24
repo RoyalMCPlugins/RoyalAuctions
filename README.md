@@ -22,6 +22,7 @@ Part of a suite with [RoyalBank](https://github.com/RoyalMCPlugins/RoyalBank),
 - [Item tiers](#item-tiers)
 - [Confirmations](#confirmations)
 - [Sale tax](#sale-tax)
+- [RoyalSkyblock profiles and Ironman](#royalskyblock-profiles-and-ironman)
 - [Mayor fee discounts](#mayor-fee-discounts)
 - [Currencies](#currencies)
 - [Storage](#storage)
@@ -378,6 +379,20 @@ listings:
 - EconGuard gets the full price as the seller's income and the tax as its own `sale-tax` payment.
 - `%royalauctions_tax_percent%` is the configured rate.
 
+## RoyalSkyblock profiles and Ironman
+
+With a RoyalSkyblock that has `blocked-features` (newer than 2026.52.0), a gamemode that lists `auctions`
+is kept out of every action, not only out of the `/ah` command. `auctions.sell`, `auctions.bid`,
+`auctions.buy` and `auctions.collect` block one part.
+
+- Items and earnings wait in the collection until the player is on a profile that may collect.
+- Sale money and bid refunds are only paid while the player is online on such a profile, because a payment
+  to someone offline would land on whichever profile they were last on. It arrives a few seconds after they
+  join or change profile.
+- A player can't change profile while a bid, purchase, listing or claim of theirs is still going through.
+- Taking an item out of an inventory, or putting one in, counts as done once RoyalSkyblock has saved the
+  profile, so a crash can't copy or lose it.
+
 ## Mayor fee discounts
 
 With RoyalMayors installed, a mayor perk can change a seller's listing fee. The percent part and
@@ -448,6 +463,13 @@ committed, in any currency: a buy-now purchase, or an auction that ended with a 
 listing ID, seller, buyer, price (before the sale tax), currency ID, item name and whether it was an
 auction. It cannot be cancelled. A purchase whose acknowledgement a crash interrupted is reported
 when recovery finishes it, so key anything you record on the listing ID.
+
+### Refusing an action
+
+`com.mystipixel.royalauctions.api.AuctionPreActionEvent` fires on the main thread before a player lists,
+bids, buys or collects, however they got there (command, menu, another plugin's menu). Nothing has moved
+yet. Cancel it to refuse, and tell the player why: RoyalAuctions stays silent. Listing fires it more than
+once, so don't count listings with it.
 
 ### Drawing your own menus
 

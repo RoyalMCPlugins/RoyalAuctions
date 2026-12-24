@@ -443,18 +443,32 @@ public final class AuctionTransactions {
     }
     /** {@code holdSales}: leave READY sale payouts for their seller to collect (see {@link #unclaimedEarnings}). */
     public List<Operation> recoverable(int limit, boolean holdSales) throws SQLException {
+        return recoverable(limit, holdSales, null);
+    }
+    /** {@code payable}: leave READY payouts to anyone else alone; null for no such limit. */
+    public List<Operation> recoverable(int limit, boolean holdSales, Collection<UUID> payable) throws SQLException {
         long now = System.currentTimeMillis(), ready = now - RETRY_DELAY_MILLIS, prepared = now - 120_000;
         // One index range per branch. READY rows are all payouts, so the ranges either side of 'SOLD'
         // skip the held sales without reading them.
-        String readyBranch = holdSales
-                ? "SELECT * FROM ra_operations WHERE state='READY' AND note<'SOLD' AND updated_at<? UNION ALL "
-                + "SELECT * FROM ra_operations WHERE state='READY' AND note>'SOLD' AND updated_at<?"
-                : "SELECT * FROM ra_operations WHERE state='READY' AND updated_at<?";
-        Object[] args = holdSales ? new Object[] {now, prepared, ready, ready, limit} : new Object[] {now, prepared, ready, limit};
+        String to = payable == null ? "" : payable.isEmpty() ? " AND 1=0"
+                : " AND player_id IN (" + String.join(",", Collections.nCopies(payable.size(), "?")) + ")";
+        List<Object> args = new ArrayList<>(List.of(now, prepared));
+        String readyBranch;
+        if (holdSales) {
+            readyBranch = "SELECT * FROM ra_operations WHERE state='READY' AND note<'SOLD' AND updated_at<?" + to + " UNION ALL "
+                    + "SELECT * FROM ra_operations WHERE state='READY' AND note>'SOLD' AND updated_at<?" + to;
+            args.add(ready);
+            if (payable != null) args.addAll(payable);
+        } else {
+            readyBranch = "SELECT * FROM ra_operations WHERE state='READY' AND updated_at<?" + to;
+        }
+        args.add(ready);
+        if (payable != null) args.addAll(payable);
+        args.add(limit);
         try (Connection c = source.getConnection(); PreparedStatement ps = statement(c,
                 "SELECT * FROM ra_operations WHERE state IN ('APPLIED','FAILED') AND updated_at<=? UNION ALL "
                         + "SELECT * FROM ra_operations WHERE state='PREPARED' AND updated_at<? UNION ALL "
-                        + readyBranch + " ORDER BY updated_at,id LIMIT ?", args); ResultSet rs = ps.executeQuery()) {
+                        + readyBranch + " ORDER BY updated_at,id LIMIT ?", args.toArray()); ResultSet rs = ps.executeQuery()) {
             List<Operation> out = new ArrayList<>(); while (rs.next()) out.add(operation(rs)); return out;
         }
     }

@@ -39,6 +39,7 @@ class RelogTest {
     final UUID id = UUID.randomUUID(), sellerId = UUID.randomUUID();
     final byte[] bytes = {1, 2, 3};
     Player held, rejoined, seller; ItemStack item;
+    final org.bukkit.plugin.PluginManager manager = mock(org.bukkit.plugin.PluginManager.class);
 
     @BeforeEach void setup() throws Exception {
         plugin = mock(JavaPlugin.class); vault = mock(VaultHook.class); config = mock(PluginConfig.class);
@@ -51,7 +52,7 @@ class RelogTest {
         when(item.clone()).thenReturn(item); when(item.getType()).thenReturn(org.bukkit.Material.STONE);
         held = player(id); rejoined = player(id); seller = player(sellerId);
         bukkit = mockStatic(Bukkit.class);
-        bukkit.when(Bukkit::getPluginManager).thenReturn(mock(org.bukkit.plugin.PluginManager.class));
+        bukkit.when(Bukkit::getPluginManager).thenReturn(manager);
         bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(held);
         bukkit.when(() -> Bukkit.getOfflinePlayer(id)).thenReturn(held);
         bukkit.when(() -> Bukkit.getPlayer(sellerId)).thenReturn(seller);
@@ -168,5 +169,79 @@ class RelogTest {
         service.cancelListing(seller, listed(ListingType.BIN), () -> done.add("reopen"));
         assertTrue(done.isEmpty());
         assertEquals(1, db.collectionItems(sellerId).size());
+    }
+
+    @Test void aCapturedItemOnlyCountsOnceTheInventoryIsSaved() throws Exception {
+        var save = new java.util.concurrent.CompletableFuture<Boolean>();
+        service.saver(player -> save);
+        when(held.getInventory().getItem(4)).thenReturn(item);
+        List<UUID> done = new ArrayList<>();
+        service.capture(held, 4, item, done::add);
+        assertTrue(done.isEmpty());
+        assertTrue(service.busy(id), "a profile change waits for it");
+        assertEquals(AuctionTransactions.State.APPLYING, db.transactions().pending(50).getFirst().state());
+        save.complete(true);
+        assertNotNull(done.getFirst());
+        assertFalse(service.busy(id));
+    }
+
+    @Test void shutdownDoesNotWaitForASaveConfirmedOnTheMainThread() throws Exception {
+        service.saver(player -> new java.util.concurrent.CompletableFuture<>());
+        UUID collection = stored(id);
+        service.claimById(held, collection, () -> {});
+        assertEquals(1, db.transactions().pending(50).size());
+        service.finishSaves();
+        assertTrue(db.transactions().pending(50).isEmpty());
+        assertTrue(db.collectionItems(id).isEmpty());
+    }
+
+    // an Ironman profile, which may do nothing here
+    void refuseAll() {
+        doAnswer(i -> { ((org.bukkit.event.Cancellable) i.getArgument(0)).setCancelled(true); return null; })
+                .when(manager).callEvent(any(com.mystipixel.royalauctions.api.AuctionPreActionEvent.class));
+    }
+
+    @Test void aRefusedActionMovesNothing() throws Exception {
+        UUID collection = stored(id);
+        Listing bin = listed(ListingType.BIN), auction = listed(ListingType.AUCTION);
+        refuseAll();
+        List<String> done = new ArrayList<>();
+        service.purchase(held, bin, () -> done.add("buy"));
+        service.placeBid(held, auction, 60, () -> done.add("bid"));
+        service.claimById(held, collection, () -> done.add("claim"));
+        service.claimEarnings(held, () -> done.add("earnings"));
+        assertEquals(List.of("buy", "bid", "claim", "earnings"), done);
+        verify(vault, never()).withdraw(any(), anyDouble());
+        assertEquals(1, db.collectionItems(id).size());
+        assertFalse(service.busy(id));
+    }
+
+    @Test void moneyWaitsUntilTheSellerIsOnAProfileThatMayHaveIt() throws Exception {
+        when(vault.deposit(any(), anyDouble())).thenReturn(true);
+        service.purchase(held, listed(ListingType.BIN), () -> {});
+        service.recover(Set.of());
+        service.recover(Set.of(id));
+        verify(vault, never()).deposit(any(), anyDouble());
+        // they changed profile between the check and the payment
+        Profiles blocked = mock(Profiles.class);
+        service.profiles(blocked);
+        service.recover(Set.of(sellerId));
+        verify(vault, never()).deposit(any(), anyDouble());
+        when(blocked.payable(sellerId)).thenReturn(true);
+        try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
+            s.executeUpdate("UPDATE ra_operations SET updated_at=0 WHERE state='READY'");
+        }
+        service.recover(Set.of(sellerId));
+        verify(vault).deposit(any(), eq(50.0));
+    }
+
+    @Test void aProfileThatMayNotCollectKeepsADeliveryInTheCollection() throws Exception {
+        UUID collection = stored(id);
+        Profiles blocked = mock(Profiles.class);
+        when(blocked.blocked(id, com.mystipixel.royalauctions.api.AuctionPreActionEvent.Action.COLLECT)).thenReturn(true);
+        service.profiles(blocked);
+        service.deliver(held, collection, () -> {});
+        verify(held.getInventory(), never()).addItem(any(ItemStack[].class));
+        assertEquals(1, db.collectionItems(id).size());
     }
 }

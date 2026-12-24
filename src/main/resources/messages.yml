@@ -144,6 +144,8 @@ exchange:
   invalid-listing: "{prefix}&cInvalid listing price or duration."
   # The listing's currency (or the one picked to sell in) is not registered or not enabled right now.
   currency-unavailable: "{prefix}&cThat currency is unavailable right now. Try again later."
+  # Shown when a player changes RoyalSkyblock profile while a bid, purchase, listing or claim is still going through.
+  finish-first: "&cYour auction house exchange is still going through. Try again in a moment."
   purchased: "{prefix}&aPurchase completed. Your item is saved in &f/ah collect&a."
   # The listed item no longer reads (a corrupt row, or data from a newer server version).
   unreadable: "{prefix}&cThat item can't be read right now, so it can't be bought or bid on."
