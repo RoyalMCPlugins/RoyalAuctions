@@ -36,7 +36,7 @@ public final class AuctionDatabase {
         SQLITE, MYSQL
     }
 
-    static final int SCHEMA_VERSION = 4;
+    static final int SCHEMA_VERSION = 5;
     private static final int CHUNK = 500;
     // A server that has not heartbeat for this long is gone; its row only mattered for /ah recovery.
     private static final long WORKER_RETENTION_MILLIS = 7L * 24 * 60 * 60 * 1000;
@@ -153,6 +153,17 @@ public final class AuctionDatabase {
                     createIndex(st, "idx_ra_listings_status_currency_sort", "ra_listings(status, currency, sort_price)");
                     createIndex(st, "idx_ra_listings_status_category_currency_sort",
                             "ra_listings(status, category, currency, sort_price)");
+                }
+            }
+            if (from < 5) {
+                try (Statement st = c.createStatement()) {
+                    // Sale tax terms a listing was created with (NULL = untaxed, every older listing),
+                    // and the tax taken when it sold.
+                    addColumn(st, "ra_listings", "tax_rate", "DOUBLE PRECISION");
+                    addColumn(st, "ra_listings", "tax_minimum", "DOUBLE PRECISION");
+                    addColumn(st, "ra_listings", "tax_multiplier", "DOUBLE PRECISION");
+                    addColumn(st, "ra_listings", "tax_scale", "INT");
+                    addColumn(st, "ra_listings", "tax_paid", "DOUBLE PRECISION");
                 }
             }
         });
@@ -612,6 +623,17 @@ public final class AuctionDatabase {
             ps.setString(1, id.toString());
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? Optional.of(mapListing(rs)) : Optional.empty();
+            }
+        }
+    }
+
+    /** The sale tax taken when the listing sold; 0 for an untaxed or unsold listing. */
+    public double taxPaid(UUID listing) throws SQLException {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT tax_paid FROM ra_listings WHERE id=?")) {
+            ps.setString(1, listing.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getDouble(1) : 0;
             }
         }
     }

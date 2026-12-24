@@ -52,6 +52,8 @@ public final class AuctionService {
     private final AtomicBoolean recovering = new AtomicBoolean();
     // RoyalMayors' auction_fee multiplier for a player, 1.0 without it; read on the main thread only
     private volatile java.util.function.ToDoubleFunction<UUID> feeModifier = player -> 1.0;
+    // RoyalMayors' auction_tax multiplier, likewise
+    private volatile java.util.function.ToDoubleFunction<UUID> taxModifier = player -> 1.0;
     private long lastRecoveryWarning;
     private volatile int activeCache;
     private Consumer<UUID> eventReady = id -> {};
@@ -112,6 +114,11 @@ public final class AuctionService {
             plugin.getLogger().warning("Unreadable listed item; the message uses its stored name (" + e.getClass().getSimpleName() + ")");
             return Component.text(listing.displayName());
         }
+    }
+    /** A rate as a percentage for messages: 0.0125 becomes "1.25". */
+    public static String percent(double rate) {
+        return new java.math.BigDecimal(String.valueOf(rate * 100)).setScale(2, java.math.RoundingMode.HALF_UP)
+                .stripTrailingZeros().toPlainString();
     }
     private void logError(String what, Throwable e) { plugin.getLogger().log(Level.SEVERE, "Error " + what, e); }
     private void tell(Player player, String key, String... values) { if (player.isOnline()) messages.send(player, key, values); }
@@ -243,9 +250,19 @@ public final class AuctionService {
         sync(() -> sold(l, o.player(), o.playerName(), o.amount()));
     }
 
+    // Main thread. The tax was fixed when the sale settled; it is read back for the event.
     private void sold(Listing l, UUID buyer, String buyerName, double price) {
+        async(() -> {
+            double tax;
+            try { tax = db.taxPaid(l.id()); }
+            catch (SQLException e) { logError("reading the sale tax of " + l.id(), e); tax = 0; }
+            double taken = tax;
+            sync(() -> announceSale(l, buyer, buyerName, price, taken));
+        });
+    }
+    private void announceSale(Listing l, UUID buyer, String buyerName, double price, double tax) {
         Bukkit.getPluginManager().callEvent(new AuctionSoldEvent(l.id(), l.sellerId(), l.sellerName(), buyer, buyerName,
-                price, l.currency(), l.displayName(), l.isAuction()));
+                price, l.currency(), l.displayName(), l.isAuction(), tax));
         // with manual collection no payout runs at once, so the settlement queued the seller's notice
         if (config.manualEarnings()) eventReady.accept(l.sellerId());
         if (money(l.currency())) {
@@ -284,6 +301,30 @@ public final class AuctionService {
                 });
             } catch (Exception e) { sync(() -> { failure(player, e); completed.accept(null); }); }
         });
+    }
+
+    /** Where the RoyalMayors sale tax multiplier comes from; without a call every tax is the plain one. */
+    public void taxModifier(java.util.function.ToDoubleFunction<UUID> source) {
+        this.taxModifier = source;
+    }
+
+    /** The seller's sale tax multiplier, clamped to {@code listings.tax.mayor-multiplier-min/max}. Main thread. */
+    public double taxMultiplier(Player seller) {
+        if (seller == null) return 1.0;
+        return clampFeeMultiplier(taxModifier.applyAsDouble(seller.getUniqueId()), config.taxMayorMin(), config.taxMayorMax());
+    }
+
+    /** The sale tax terms a listing by {@code seller} in {@code currency} gets now, or null when tax is off. Main thread. */
+    public TaxTerms taxTerms(Player seller, String currency) {
+        if (!config.taxEnabled()) return null;
+        int scale = currencies.scale(currency).orElse(Amounts.UNROUNDED);
+        return new TaxTerms(config.taxPercent(), config.taxMinimum(), taxMultiplier(seller), scale);
+    }
+
+    /** The sale tax {@code seller} would pay on a sale at {@code price} now, 0 when tax is off. Main thread. */
+    public double saleTax(Player seller, String currency, double price) {
+        TaxTerms terms = taxTerms(seller, currency);
+        return terms == null ? 0 : terms.taxOn(price);
     }
 
     /** Where the RoyalMayors fee multiplier comes from; without a call every fee is the plain one. */
@@ -343,14 +384,20 @@ public final class AuctionService {
                 EnchantmentIndex.of(item), currency);
         double fee = listingFee(currency, price, feeMultiplier);
         int limit = listingLimit(seller);
+        TaxTerms tax = taxTerms(seller, currency);
         async(() -> {
             try {
-                var reserved = transactions.reserveCreate(listing, collection, fee, limit, worker);
+                var reserved = transactions.reserveCreate(listing, collection, fee, limit, worker, tax);
                 UUID id = reserved.operation().id();
                 effects.executeAsync(id, () -> debit(seller, currency, fee, id), outcome -> {
                     result(seller, id, outcome);
-                    if (outcome == ExternalEffectRunner.Result.COMPLETED)
+                    if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         messages.send(seller, "sell.success", itemName, "price", format(currency, price), "fee", format(currency, fee));
+                        if (tax != null) messages.send(seller, "sell.tax-notice", "percent", percent(tax.rate() * tax.multiplier()));
+                        // the fee leaves the seller's account, so EconGuard's ledger hears of it
+                        if (money(currency) && fee > 0) econGuard.report(seller.getUniqueId(), seller.getName(), "listing-fee",
+                                fee, false, null, null, listing.displayName());
+                    }
                     // Even a pending operation retains the item in durable custody. The session is closed.
                     completed.accept(outcome != ExternalEffectRunner.Result.DECLINED);
                 });

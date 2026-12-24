@@ -25,12 +25,18 @@ public final class AuctionSoldEvent extends Event {
     private final String currency;
     private final String itemName;
     private final boolean auction;
+    private final double tax;
 
     public AuctionSoldEvent(UUID listingId, UUID sellerId, String sellerName, UUID buyerId, String buyerName,
                             double price, String currency, String itemName, boolean auction) {
+        this(listingId, sellerId, sellerName, buyerId, buyerName, price, currency, itemName, auction, 0);
+    }
+
+    public AuctionSoldEvent(UUID listingId, UUID sellerId, String sellerName, UUID buyerId, String buyerName,
+                            double price, String currency, String itemName, boolean auction, double tax) {
         this.listingId = listingId; this.sellerId = sellerId; this.sellerName = sellerName;
         this.buyerId = buyerId; this.buyerName = buyerName; this.price = price;
-        this.currency = currency; this.itemName = itemName; this.auction = auction;
+        this.currency = currency; this.itemName = itemName; this.auction = auction; this.tax = tax;
     }
 
     public UUID listingId() { return listingId; }
@@ -46,6 +52,8 @@ public final class AuctionSoldEvent extends Event {
     public String itemName() { return itemName; }
     /** True for an auction won by its top bid, false for a buy-now purchase. */
     public boolean auction() { return auction; }
+    /** The sale tax taken from the seller's payout ({@code listings.tax}), 0 when untaxed; the seller earns {@code price() - tax()}. */
+    public double tax() { return tax; }
 
     @Override
     public @NotNull HandlerList getHandlers() { return HANDLERS; }

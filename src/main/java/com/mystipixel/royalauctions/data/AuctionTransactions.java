@@ -224,6 +224,10 @@ public final class AuctionTransactions {
         });
     }
     public Reservation reserveCreate(Listing l, UUID collection, double fee, int limit, String worker) throws SQLException {
+        return reserveCreate(l, collection, fee, limit, worker, null);
+    }
+    /** {@code tax}: the sale tax terms stored with the listing, or null for an untaxed one. */
+    public Reservation reserveCreate(Listing l, UUID collection, double fee, int limit, String worker, TaxTerms tax) throws SQLException {
         validMoney(l.price(), false); validMoney(fee, true);
         if (l.expiresAt() <= System.currentTimeMillis()) throw new Rejected("invalid-duration");
         Operation o = prepared(UUID.randomUUID(), Kind.CREATE, l.id(), collection, l.sellerId(), l.sellerName(), fee, 0, worker, l.currency());
@@ -240,6 +244,8 @@ public final class AuctionTransactions {
                 }
             }
             AuctionDatabase.insertListing(c, l, ListingStatus.DRAFT);
+            if (tax != null) update(c, "UPDATE ra_listings SET tax_rate=?,tax_minimum=?,tax_multiplier=?,tax_scale=? WHERE id=?",
+                    tax.rate(), tax.minimum(), tax.multiplier(), tax.scale(), l.id());
             insert(c, o);
             return new Reservation(o, l, ci);
         });
@@ -346,12 +352,26 @@ public final class AuctionTransactions {
                 amount, expiry, System.currentTimeMillis(), 0, null, reason, l.currency()));
     }
     private void settle(Connection c, Listing l, UUID buyer, String name, double price) throws SQLException {
-        update(c, "UPDATE ra_listings SET status='SOLD',buyer_id=?,sold_at=? WHERE id=?", buyer, System.currentTimeMillis(), l.id());
+        double tax = taxTerms(c, l.id()).map(t -> t.taxOn(price)).orElse(0.0);
+        update(c, "UPDATE ra_listings SET status='SOLD',buyer_id=?,sold_at=?,tax_paid=? WHERE id=?",
+                buyer, System.currentTimeMillis(), tax, l.id());
         addItem(c, key("settlement/" + l.id()), buyer, l.itemData(), CollectionItem.Reason.PURCHASE, System.currentTimeMillis());
         boolean held = announceHeldSales.getAsBoolean();
-        payout(c, key("sale/" + l.id()), l, l.sellerId(), l.sellerName(), price, OfflineEvent.SOLD, held ? ANNOUNCED : 0);
-        if (held && price > 0) event(c, l.sellerId(), OfflineEvent.SOLD_WAITING, l.displayName(), price, l.currency());
+        // the seller is paid the price less the tax; the tax leaves the economy
+        double earned = Math.max(0, price - tax);
+        payout(c, key("sale/" + l.id()), l, l.sellerId(), l.sellerName(), earned, OfflineEvent.SOLD, held ? ANNOUNCED : 0);
+        if (held && earned > 0) event(c, l.sellerId(), OfflineEvent.SOLD_WAITING, l.displayName(), earned, l.currency());
         if (l.isAuction()) event(c, buyer, "WON", l.displayName(), price, l.currency());
+    }
+
+    private static Optional<TaxTerms> taxTerms(Connection c, UUID listing) throws SQLException {
+        try (PreparedStatement ps = statement(c, "SELECT tax_rate,tax_minimum,tax_multiplier,tax_scale FROM ra_listings WHERE id=?", listing);
+             ResultSet rs = ps.executeQuery()) {
+            if (!rs.next()) return Optional.empty();
+            double rate = rs.getDouble(1);
+            if (rs.wasNull()) return Optional.empty();
+            return Optional.of(new TaxTerms(rate, rs.getDouble(2), rs.getDouble(3), rs.getInt(4)));
+        }
     }
 
     /** Ignore the sweep's snapshot; lock and re-read both the deadline and funded bid state. */

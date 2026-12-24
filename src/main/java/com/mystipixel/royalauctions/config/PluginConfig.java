@@ -38,6 +38,10 @@ public final class PluginConfig {
     private double feeMinimum;
     private double feeMayorMin;
     private double feeMayorMax;
+    private double taxPercent;
+    private double taxMinimum;
+    private double taxMayorMin;
+    private double taxMayorMax;
     private boolean instantDeliver;
     private boolean manualEarnings;
     // Enabled currency ids: money first, then config order.
@@ -82,6 +86,12 @@ public final class PluginConfig {
         this.feeMinimum = fee.getDouble("minimum", 5.0);
         this.feeMayorMin = fee.getDouble("mayor-multiplier-min", 0.25);
         this.feeMayorMax = fee.getDouble("mayor-multiplier-max", 1.0);
+        // off unless set: servers that update keep untaxed sales
+        ConfigurationSection tax = section(listings, "tax");
+        this.taxPercent = tax.getDouble("percent", 0.0);
+        this.taxMinimum = tax.getDouble("minimum", 0.0);
+        this.taxMayorMin = tax.getDouble("mayor-multiplier-min", 0.25);
+        this.taxMayorMax = tax.getDouble("mayor-multiplier-max", 1.0);
 
         loadDurations(listings);
         this.defaultDurationHours = listings.getInt("default-duration-hours", 24);
@@ -328,6 +338,31 @@ public final class PluginConfig {
 
     public double feeMinimum() {
         return feeMinimum;
+    }
+
+    /** Sale tax as a fraction of the final price, 0 when off; never negative or above 1. */
+    public double taxPercent() {
+        return Double.isFinite(taxPercent) ? Math.max(0, Math.min(1, taxPercent)) : 0;
+    }
+
+    /** Least sale tax, in the listing's currency; never negative. */
+    public double taxMinimum() {
+        return Double.isFinite(taxMinimum) ? Math.max(0, taxMinimum) : 0;
+    }
+
+    /** Whether sales are taxed at all. */
+    public boolean taxEnabled() {
+        return taxPercent() > 0 || taxMinimum() > 0;
+    }
+
+    /** Lowest RoyalMayors tax multiplier honoured; zero, negative or unreadable means 0.25. */
+    public double taxMayorMin() {
+        return taxMayorMin > 0 && Double.isFinite(taxMayorMin) ? taxMayorMin : 0.25;
+    }
+
+    /** Highest RoyalMayors tax multiplier honoured; never below {@link #taxMayorMin()}. */
+    public double taxMayorMax() {
+        return Double.isFinite(taxMayorMax) ? Math.max(taxMayorMax, taxMayorMin()) : 1.0;
     }
 
     /** Lowest RoyalMayors fee multiplier honoured; zero, negative or unreadable means 0.25. */
