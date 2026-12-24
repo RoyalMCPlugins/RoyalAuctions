@@ -114,6 +114,12 @@ public final class CollectionGui extends AuctionGui {
                     manager.service().claimEarnings(player, () -> manager.openCollection(player, page));
                 }
             }
+            case CLAIM_ALL -> {
+                if (!claiming && !items.isEmpty()) {
+                    claiming = true;
+                    manager.service().claimAll(player, () -> manager.openCollection(player, page));
+                }
+            }
             case OPEN_HUB -> manager.openHub(player);
             case OPEN_BROWSE -> manager.openBrowse(player);
             case CLOSE -> player.closeInventory();

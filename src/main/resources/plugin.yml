@@ -27,7 +27,7 @@ libraries:
 commands:
   auctionhouse:
     description: Open and manage the Auction House.
-    usage: /ah [sell|search <query>|collect|listings|reload|recovery]
+    usage: /ah [sell|search <query>|collect|listings|reload|recovery|admin]
     aliases: [ah, auctions, auction]
 permissions:
   royalauctions.use:
@@ -37,5 +37,5 @@ permissions:
     description: List items for sale.
     default: true
   royalauctions.admin:
-    description: Reload config, inspect categories, and review recovery operations.
+    description: Reload config, inspect categories, take down listings, ban items, and review recovery operations.
     default: op

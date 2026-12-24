@@ -65,6 +65,15 @@ slots:
     column: 5
     left-click: []
 
+  - id: collect-all
+    item: hopper name:"&aCollect All"
+    lore:
+      - "&7Take every item you have room for."
+    row: 6
+    column: 7
+    left-click:
+      - id: ah_claim_all
+
   - id: close
     item: barrier name:"&cClose"
     lore: []

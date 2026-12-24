@@ -33,6 +33,7 @@ public final class PluginConfig {
 
     private int maxPerPlayer;
     private List<String> sellableCategories;
+    private java.util.Set<String> bannedItems = java.util.Set.of();
     private double minPrice;
     private double maxPrice;
     private double feePercent;
@@ -78,6 +79,11 @@ public final class PluginConfig {
                 .map(x -> x.toLowerCase(Locale.ROOT).trim())
                 .filter(x -> !x.isEmpty())
                 .toList();
+        this.bannedItems = listings.getStringList("banned-items").stream()
+                .map(x -> x.toLowerCase(Locale.ROOT).trim())
+                .filter(x -> !x.isEmpty())
+                .map(x -> x.indexOf(':') < 0 ? "minecraft:" + x : x)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
         this.minPrice = listings.getDouble("min-price", 1.0);
         this.maxPrice = listings.getDouble("max-price", -1);
         this.instantDeliver = listings.getBoolean("instant-deliver-purchases", true);
@@ -374,6 +380,11 @@ public final class PluginConfig {
     /** Highest RoyalMayors fee multiplier honoured; never below {@link #feeMayorMin()}. */
     public double feeMayorMax() {
         return Double.isFinite(feeMayorMax) ? Math.max(feeMayorMax, feeMayorMin()) : 1.0;
+    }
+
+    /** Item keys ({@code minecraft:elytra}, {@code ecoitems:ruby}) nobody may list. */
+    public java.util.Set<String> bannedItems() {
+        return bannedItems;
     }
 
     public double minPrice() {

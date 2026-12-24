@@ -16,6 +16,12 @@ public record OfflineEvent(String type, String item, double amount, long created
     /** Sold with manual earnings collection on: the money waits in the collection. */
     public static final String SOLD_WAITING = "SOLD_WAITING";
     public static final String OUTBID = "OUTBID";
+    /** Staff took down an auction the player was leading; their bid came back. */
+    public static final String REFUND = "REFUND";
+    /** Staff took down the player's listing; the item is in the collection. */
+    public static final String REMOVED = "REMOVED";
+    /** Staff took down the player's listing and kept the item. */
+    public static final String DELETED = "DELETED";
     public static final String WON = "WON";
     public static final String EXPIRED = "EXPIRED";
 }

@@ -401,6 +401,26 @@ public final class AuctionTransactions {
         });
     }
 
+    /**
+     * Staff take an active listing down: the leading bid goes back to its bidder, and the item to the seller's
+     * collection when {@code giveBack}, else nowhere. The seller is told either way.
+     *
+     * @return the listing as it was
+     */
+    public Listing remove(UUID listingId, boolean giveBack) throws SQLException {
+        return transaction(c -> {
+            UUID id = UUID.randomUUID(); lock(c, "listing/" + listingId, id);
+            Listing l = listing(c, listingId);
+            if (l.status() != ListingStatus.ACTIVE) throw new Rejected("listing-gone");
+            update(c, "UPDATE ra_listings SET status='CANCELLED' WHERE id=?", l.id());
+            if (l.isAuction() && l.hasBids())
+                payout(c, key("removed/" + l.id()), l, l.topBidderId(), l.topBidderName(), l.currentBid(), OfflineEvent.REFUND);
+            if (giveBack) addItem(c, key("settlement/" + l.id()), l.sellerId(), l.itemData(), CollectionItem.Reason.CANCELLED, System.currentTimeMillis());
+            event(c, l.sellerId(), giveBack ? OfflineEvent.REMOVED : OfflineEvent.DELETED, l.displayName(), 0, l.currency());
+            release(c, id); return l;
+        });
+    }
+
     public List<Operation> pending(int limit) throws SQLException {
         return pending(limit, 0);
     }

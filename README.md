@@ -567,6 +567,24 @@ database together. Test the update on staging with your economy and inventory pl
 
 Registered under the `royalauctions` identifier (auto-registers when PlaceholderAPI is present).
 
+- Server: `active`, `min_price`, `fee_percent`, `tax_percent`.
+- The player's own, for someone online and at most 10 seconds old: `max_listings`, `listings`, `bids`,
+  `winning`, `outbid`, `collect_items`, `earnings`.
+
+## Admin commands
+
+All need `royalauctions.admin` and work from the console.
+
+| Command | What it does |
+| --- | --- |
+| `/ah admin view <player> [page]` | Lists a player's active listings with their ids |
+| `/ah admin remove <id>` | Takes a listing down, refunds the leading bid and returns the item to the seller's collection |
+| `/ah admin remove <id> delete confirm` | The same, but the item is deleted. Its data is written to the server log |
+| `/ah admin remove-all <player\|*> confirm` | Takes down every listing of a player, or of everyone, returning the items |
+| `/ah admin ban [item]` / `unban <item>` / `bans` | Items nobody may list, on top of `listings.banned-items`. Shared by servers on one database |
+
+A banned item is also refused inside a shulker box or bundle. Listings already up stay until removed.
+
 ## NPCs (Citizens)
 
 `/ah` takes no arguments, so an NPC just runs it:

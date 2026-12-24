@@ -66,6 +66,7 @@ public final class AuctionService {
     private final Set<CompletableFuture<Boolean>> pendingSaves = java.util.concurrent.ConcurrentHashMap.newKeySet();
     // exchanges each player has under way; main thread only
     private final Map<UUID, Integer> unfinished = new HashMap<>();
+    private final BannedItems banned;
     private long lastRecoveryWarning;
     private volatile int activeCache;
     private Consumer<UUID> eventReady = id -> {};
@@ -135,6 +136,7 @@ public final class AuctionService {
         this.config = config; this.categories = categories; this.tiers = tiers;
         this.messages = messages; this.econGuard = econGuard; this.workers = workers;
         transactions.announceHeldSales(config::manualEarnings);
+        banned = new BannedItems(db, config, categories);
         // New exchanges use the database journal; old file receipts retain their original IDs.
         legacyPayments = new PendingPayments(new PaymentJournal(plugin.getDataFolder().toPath().resolve("payments")),
                 vault, econGuard, plugin.getLogger());
@@ -446,6 +448,7 @@ public final class AuctionService {
         if (!Amounts.fits(price, scale)) { tooPrecise(seller, scale); completed.accept(false); return; }
         // the menu and /ah sell refuse these before capture; this also catches one captured before the check existed
         if (config.isUntradeable(item)) { tell(seller, "sell.untradeable"); completed.accept(false); return; }
+        if (banned.refuses(item)) { tell(seller, "sell.blacklisted"); completed.accept(false); return; }
         String category = categories.categorize(item);
         if (!config.canSellCategory(category)) { messages.send(seller, "sell.category-not-allowed", "category", category); completed.accept(false); return; }
         long now = System.currentTimeMillis();
@@ -519,6 +522,35 @@ public final class AuctionService {
      * listing was refused. It stays in the collection when their profile may not collect. Main thread.
      */
     public void deliver(Player player, UUID id, Runnable onDone) {
+        deliver(player, id, false, outcome -> { if (Players.isCurrent(player)) onDone.run(); });
+    }
+    // An inventory holds no more stacks than this, so more claims at once could only be refused.
+    static final int COLLECT_AT_ONCE = 45;
+    /** Collects every item there is room for; {@code onDone} runs once all are through. Main thread. */
+    public void claimAll(Player player, Runnable onDone) {
+        if (!allowed(player, Action.COLLECT)) { onDone.run(); return; }
+        Runnable finished = started(player.getUniqueId());
+        loadCollection(player.getUniqueId(), items -> {
+            finished.run();
+            List<CollectionItem> batch = items.size() > COLLECT_AT_ONCE ? items.subList(0, COLLECT_AT_ONCE) : items;
+            if (batch.isEmpty()) {
+                tell(player, "collection.empty");
+                if (Players.isCurrent(player)) onDone.run();
+                return;
+            }
+            // all at once: RoyalSkyblock folds their saves into one, where one by one would take a second each
+            int[] left = {batch.size()}, claimed = {0};
+            for (CollectionItem item : batch) deliver(player, item.id(), true, outcome -> {
+                if (outcome == ExternalEffectRunner.Result.COMPLETED) claimed[0]++;
+                if (--left[0] > 0) return;
+                if (claimed[0] > 0) tell(player, "collection.claimed-all", "count", String.valueOf(claimed[0]));
+                if (claimed[0] < items.size()) tell(player, "collection.some-left", "count", String.valueOf(items.size() - claimed[0]));
+                if (Players.isCurrent(player)) onDone.run();
+            });
+        });
+    }
+    // quiet: the caller sums up; only an exchange held for recovery is still reported. done runs on the main thread.
+    private void deliver(Player player, UUID id, boolean quiet, Consumer<ExternalEffectRunner.Result> done) {
         UUID owner = player.getUniqueId(); String name = player.getName();
         Runnable finished = started(owner);
         async(() -> {
@@ -535,21 +567,22 @@ public final class AuctionService {
                         // nothing moved yet: refuse, so the item stays in the collection instead of being held
                         plugin.getLogger().warning("Collection item " + id + " of " + name + " no longer reads ("
                                 + unreadable.getClass().getSimpleName() + "); it stays in the collection");
-                        messages.send(player, "collection.unreadable");
+                        if (!quiet) messages.send(player, "collection.unreadable");
                         return REFUSED;
                     }
-                    if (!hasRoom(player, item)) { messages.send(player, "collection.full-inventory"); return REFUSED; }
+                    if (!hasRoom(player, item)) { if (!quiet) messages.send(player, "collection.full-inventory"); return REFUSED; }
                     // On the main thread, capacity cannot change between the check and the add.
                     if (!player.getInventory().addItem(item).isEmpty())
                         throw new IllegalStateException("Partial inventory delivery; reconcile " + r.operation().id());
                     return saved(player);
                 }, outcome -> {
                     finished.run();
-                    result(player, r.operation().id(), outcome);
-                    if (outcome == ExternalEffectRunner.Result.COMPLETED) messages.send(player, "collection.claimed", r.item().item().effectiveName());
-                    if (Players.isCurrent(player)) onDone.run();
+                    if (!quiet || outcome == ExternalEffectRunner.Result.PENDING) result(player, r.operation().id(), outcome);
+                    if (!quiet && outcome == ExternalEffectRunner.Result.COMPLETED) messages.send(player, "collection.claimed", r.item().item().effectiveName());
+                    done.accept(outcome);
                 });
-            } catch (Exception e) { sync(() -> { finished.run(); failure(player, e); if (Players.isCurrent(player)) onDone.run(); }); }
+            } catch (Exception e) { sync(() -> { finished.run(); if (!quiet) failure(player, e); else if (!(e instanceof AuctionTransactions.Rejected)) logError("collecting item " + id, e);
+                done.accept(ExternalEffectRunner.Result.DECLINED); }); }
         });
     }
     // whether the listed item can go straight into the buyer's inventory; an unreadable item waits in collection
@@ -564,7 +597,7 @@ public final class AuctionService {
         int remaining = item.getAmount();
         int max = Math.min(item.getMaxStackSize(), player.getInventory().getMaxStackSize());
         for (ItemStack slot : player.getInventory().getStorageContents()) {
-            if (slot == null || slot.getType().isAir()) remaining -= max;
+            if (slot == null || slot.isEmpty()) remaining -= max;
             else if (slot.isSimilar(item)) remaining -= Math.max(0, max - slot.getAmount());
             if (remaining <= 0) return true;
         }
@@ -722,8 +755,14 @@ public final class AuctionService {
     }
 
 
+    /** The items nobody may list. */
+    public BannedItems banned() { return banned; }
+    /** Whether the stack, or anything packed inside it, may not be listed. Main thread. */
+    public boolean isBanned(ItemStack item) { return banned.refuses(item); }
+
     public void sweepExpired() {
         if (workers.closing()) return;
+        try { banned.refresh(); } catch (Exception e) { logError("reading banned items", e); }
         try {
             // held across two sweeps, so another server only takes over when this one stops sweeping
             if (holdsLease(EXPIRY_JOB, Duration.ofMillis(config.expirySweepTicks() * 50L * 2))) {
@@ -811,7 +850,7 @@ public final class AuctionService {
         }, outcome -> {
             if (outcome == ExternalEffectRunner.Result.COMPLETED) eventReady.accept(o.player());
             if (outcome == ExternalEffectRunner.Result.COMPLETED && money(o.currency())) {
-                boolean refund = "OUTBID".equals(o.note());
+                boolean refund = OfflineEvent.OUTBID.equals(o.note()) || OfflineEvent.REFUND.equals(o.note());
                 UUID counterparty = refund ? null : context.buyer();
                 String counterpartyName = counterparty == null ? null : Bukkit.getOfflinePlayer(counterparty).getName();
                 if (refund) {
@@ -885,6 +924,104 @@ public final class AuctionService {
                 }
             } catch (Exception e) { sync(() -> { failure(player, e); if (Players.isCurrent(player)) onDone.run(); }); }
         });
+    }
+
+    /** The player's own numbers for placeholders. */
+    public void loadStats(UUID player, Consumer<PlayerStats.Stats> callback) {
+        async(() -> {
+            try {
+                var counts = db.hubCounts(player);
+                int items = db.countCollectionItems(player);
+                Map<String, Double> earnings = config.manualEarnings()
+                        ? earningsByCurrency(transactions.unclaimedEarnings(player)) : Map.of();
+                sync(() -> callback.accept(new PlayerStats.Stats(counts.selling(), counts.bids(), counts.winning(), items,
+                        earnings.isEmpty() ? "" : formatTotals(earnings))));
+            } catch (Exception e) { logError("reading placeholder values", e); }
+        });
+    }
+
+    private static final int ADMIN_PAGE = 10;
+    /** Lists a player's active listings with the ids {@code /ah admin remove} takes. */
+    public void adminView(org.bukkit.command.CommandSender sender, UUID seller, String name, int page) {
+        async(() -> {
+            try {
+                List<Listing> all = db.activeListingsBySeller(seller);
+                int waiting = db.countCollectionItems(seller);
+                sync(() -> {
+                    int pages = Math.max(1, (all.size() + ADMIN_PAGE - 1) / ADMIN_PAGE);
+                    int shown = Math.min(page, pages);
+                    messages.send(sender, "admin.view-header", "player", name, "count", String.valueOf(all.size()),
+                            "items", String.valueOf(waiting), "page", String.valueOf(shown), "pages", String.valueOf(pages));
+                    all.stream().skip((long) (shown - 1) * ADMIN_PAGE).limit(ADMIN_PAGE).forEach(l -> {
+                        String price = format(l.currency(), l.hasBids() ? l.currentBid() : l.price());
+                        Component line = messages.component("admin.view-entry", MessageManager.map("id", l.id().toString(),
+                                "price", price, "bids", String.valueOf(l.bidCount()),
+                                "type", messages.text(l.isAuction() ? "gui.type.auction-plain" : "gui.type.bin-plain"),
+                                "ends", java.time.Instant.ofEpochMilli(l.expiresAt()).truncatedTo(java.time.temporal.ChronoUnit.MINUTES).toString()),
+                                listedName(l));
+                        sender.sendMessage(line.clickEvent(net.kyori.adventure.text.event.ClickEvent.suggestCommand("/ah admin remove " + l.id() + " return")));
+                    });
+                });
+            } catch (Exception e) { adminFailure(sender, e); }
+        });
+    }
+    /** Takes one listing down. A deleted item is written to the log, so it can still be handed back. */
+    public void adminRemove(org.bukkit.command.CommandSender sender, UUID id, boolean giveBack) {
+        String by = sender.getName();
+        async(() -> {
+            try {
+                Listing l = takeDown(id, giveBack, by);
+                sync(() -> messages.send(sender, giveBack ? "admin.removed" : "admin.deleted", listedName(l), "player", l.sellerName()));
+            } catch (Exception e) { adminFailure(sender, e); }
+        });
+    }
+    /** Takes every active listing down, of one seller or (null) of everyone, returning each item. */
+    public void adminRemoveAll(org.bukkit.command.CommandSender sender, UUID seller) {
+        String by = sender.getName();
+        async(() -> {
+            try {
+                int removed = 0, kept = 0;
+                for (UUID id : db.activeListingIds(seller)) {
+                    if (workers.closing()) break;
+                    try { takeDown(id, true, by); removed++; }
+                    catch (AuctionTransactions.Rejected sold) { kept++; } // sold meanwhile, or a bid is just going through
+                }
+                activeCache = db.countActive();
+                String done = String.valueOf(removed), skipped = String.valueOf(kept);
+                sync(() -> messages.send(sender, "admin.removed-all", "count", done, "skipped", skipped));
+            } catch (Exception e) { adminFailure(sender, e); }
+        });
+    }
+    private Listing takeDown(UUID id, boolean giveBack, String by) throws SQLException {
+        Listing l = transactions.remove(id, giveBack);
+        plugin.getLogger().info(by + " took down listing " + l.id() + " (" + l.displayName() + ") of " + l.sellerName()
+                + " (" + l.sellerId() + "); " + (giveBack ? "the item is in their collection."
+                : "the item was deleted: " + ItemSerialization.toBase64(l.itemData())));
+        eventReady.accept(l.sellerId());
+        return l;
+    }
+    public void adminBan(org.bukkit.command.CommandSender sender, String key) {
+        String by = sender.getName();
+        async(() -> {
+            try {
+                boolean added = banned.ban(key, by);
+                sync(() -> messages.send(sender, added ? "admin.banned" : "admin.already-banned", "item", key));
+            } catch (Exception e) { adminFailure(sender, e); }
+        });
+    }
+    public void adminUnban(org.bukkit.command.CommandSender sender, String key) {
+        async(() -> {
+            try {
+                boolean removed = banned.unban(key);
+                sync(() -> messages.send(sender, banned.inConfig(key) ? "admin.banned-in-config"
+                        : removed ? "admin.unbanned" : "admin.not-banned", "item", key));
+            } catch (Exception e) { adminFailure(sender, e); }
+        });
+    }
+    private void adminFailure(org.bukkit.command.CommandSender sender, Exception e) {
+        if (!(e instanceof AuctionTransactions.Rejected)) logError("running an admin command", e);
+        sync(() -> messages.send(sender, "admin.failed", "reason",
+                e instanceof AuctionTransactions.Rejected r ? reason(r) : String.valueOf(e.getMessage())));
     }
 
     public void recoveryCommand(org.bukkit.command.CommandSender sender, String[] args) {

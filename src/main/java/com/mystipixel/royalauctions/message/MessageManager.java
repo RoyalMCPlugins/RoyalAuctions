@@ -1,14 +1,14 @@
 package com.mystipixel.royalauctions.message;
 
 import com.mystipixel.royalauctions.util.Text;
+import com.mystipixel.royalcommon.config.BadYamlException;
+import com.mystipixel.royalcommon.config.ConfigFile;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextReplacementConfig;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -23,26 +23,27 @@ public final class MessageManager {
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{([A-Za-z0-9_-]+)}");
 
-    private final JavaPlugin plugin;
+    // Keys added in an update read as the jar's text without rewriting the server's file.
+    private final ConfigFile file;
     private FileConfiguration messages;
     private String prefix = "";
 
-    public MessageManager(JavaPlugin plugin) {
-        this.plugin = plugin;
-        reload();
+    /** @throws BadYamlException when messages.yml does not parse */
+    public MessageManager(JavaPlugin plugin) throws BadYamlException {
+        this.file = ConfigFile.of(plugin, "messages.yml").build();
+        file.load();
+        use();
     }
 
-    public void reload() {
-        File file = new File(plugin.getDataFolder(), "messages.yml");
-        if (!file.exists()) {
-            plugin.saveResource("messages.yml", false);
-        }
-        this.messages = YamlConfiguration.loadConfiguration(file);
-        // Keys added in an update work without rewriting the server's file.
-        try (var stream = plugin.getResource("messages.yml")) {
-            if (stream != null) messages.setDefaults(YamlConfiguration.loadConfiguration(
-                    new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8)));
-        } catch (java.io.IOException e) { plugin.getLogger().warning("Could not load default messages: " + e.getMessage()); }
+    /** Reads messages.yml again. One that does not parse is logged and returned, and the last good text stays. */
+    public ConfigFile.Reload reload() {
+        ConfigFile.Reload result = file.reload();
+        use();
+        return result;
+    }
+
+    private void use() {
+        this.messages = file.yaml();
         this.prefix = messages.getString("prefix", "");
     }
 

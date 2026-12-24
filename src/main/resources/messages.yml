@@ -5,6 +5,8 @@ general:
   no-permission: "{prefix}&cYou don't have permission to do that."
   player-only: "{prefix}&cOnly players can use this command."
   reloaded: "{prefix}&aConfiguration reloaded."
+  # A file with a YAML mistake: the values from before stay in use.
+  reload-problem: "{prefix}&cNot reloaded: {problem}. The values from before stay in use until it is fixed."
   invalid-number: "{prefix}&cThat's not a valid number."
   # An amount with more decimals than its currency has (currencies have their own scale).
   whole-number: "{prefix}&cThis currency only takes whole amounts."
@@ -23,7 +25,7 @@ help:
   - "&e/ah sell <price> &7- list the held item at a fixed price"
   - "{search-help}"
   - "&e/ah listings &7- manage your listings"
-  - "&e/ah collect &7- claim purchases & returns"
+  - "&e/ah collect [all] &7- claim purchases & returns"
 
 # /ah category (admins): where the held item would be listed and which rule decided it.
 # {category} and {tier} keep their own colour codes.
@@ -75,6 +77,9 @@ collection:
   empty: "{prefix}&7Your collection is empty."
   full-inventory: "{prefix}&cYour inventory is full — make room first."
   claimed: "{prefix}&aClaimed &f{item}&a."
+  # /ah collect all and the Collect All button.
+  claimed-all: "{prefix}&aClaimed &f{count} &aitem(s)."
+  some-left: "{prefix}&e{count} item(s) stay in your collection. Make room and collect again."
   earnings-claimed: "{prefix}&aCollected &f{amount} &afrom the sale of &f{item}&a."
   # The currency of some earnings is not available right now; they stay to be collected later.
   earnings-unavailable: "{prefix}&eYour {currency} earnings can't be paid right now. They stay here for later."
@@ -127,6 +132,10 @@ away:
   sold-waiting: "{prefix} &a✔ Sold &f{item}&a for &f{amount}&a — collect your earnings in &e/ah collect&a."
   outbid: "{prefix} &c⇧ Outbid on &f{item}&c — your &f{amount}&c was refunded."
   won: "{prefix} &6★ Won &f{item}&6 for &f{amount}&6 — claim it with &e/ah collect&6."
+  # Staff took an auction or listing down (/ah admin remove).
+  refunded: "{prefix} &eThe auction for &f{item} &ewas taken down. Your bid of &f{amount} &ewas refunded."
+  removed: "{prefix} &eStaff took down your listing of &f{item}&e. The item is in &f/ah collect&e."
+  deleted: "{prefix} &cStaff took down your listing of &f{item} &cand kept the item."
   expired: "{prefix} &e{count} listing(s) expired &7— &f/ah collect&7."
   more: "{prefix} &8…and {count} more."
   # {item} for an event saved without an item name.
@@ -173,6 +182,36 @@ exchange:
     unknown-operation: "Unknown operation."
     not-interrupted: "Only interrupted APPLYING operations older than two minutes can be reconciled."
     origin-active: "The originating server is still active. Stop that process before reconciliation."
+
+# /ah admin (royalauctions.admin)
+admin:
+  usage:
+    - "&6&lAuction House admin"
+    - "&e/ah admin view <player> [page] &7- a player's listings and their ids"
+    - "&e/ah admin remove <id> &7- take a listing down and return the item"
+    - "&e/ah admin remove <id> delete confirm &7- take it down and delete the item"
+    - "&e/ah admin remove-all <player|*> confirm &7- take all listings down, returning the items"
+    - "&e/ah admin ban [item] &7- stop an item (default: the held one) from being listed"
+    - "&e/ah admin unban <item> &7- allow it again"
+    - "&e/ah admin bans &7- show banned items"
+  view-header: "{prefix}&f{player}&e: {count} active listing(s), {items} item(s) in the collection. Page {page}/{pages}"
+  # {ends} is UTC. Clicking the line fills in the remove command.
+  view-entry: "&7- &f{item} &a{price} &7{type}, {bids} bid(s), ends {ends} &8{id}"
+  removed: "{prefix}&aTook down &f{item} &aof &f{player}&a. The item is in their collection."
+  deleted: "{prefix}&aTook down &f{item} &aof &f{player} &aand deleted the item. Its data is in the server log."
+  delete-confirm: "{prefix}&eThis deletes the item. Repeat the command with &fdelete confirm&e."
+  remove-all-confirm: "{prefix}&eUsage: &f/ah admin remove-all <player|*> confirm&e. Items are returned and bids refunded."
+  removed-all: "{prefix}&aTook down {count} listing(s). {skipped} were sold or busy meanwhile."
+  ban-hold-item: "{prefix}&cHold the item to ban, or name it: &f/ah admin ban <item>"
+  banned: "{prefix}&a{item} &acan no longer be listed. Listings already up stay."
+  already-banned: "{prefix}&e{item} is already banned."
+  unbanned: "{prefix}&a{item} can be listed again."
+  not-banned: "{prefix}&e{item} is not banned."
+  banned-in-config: "{prefix}&e{item} is banned in config.yml (listings.banned-items); remove it there."
+  bans: "{prefix}&eBanned items: &f{items}"
+  bans-none: "{prefix}&7No items are banned."
+  # {reason} is one of exchange.reasons, or a database error.
+  failed: "{prefix}&cThat didn't work: {reason}"
 
 payment-pending: "{prefix}&eAn auction payment is on hold. Staff can check its status; do not repeat the transaction."
 

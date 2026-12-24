@@ -58,6 +58,9 @@ listings:
   # can be sold. Anything left out is refused with the category-not-allowed message,
   # which should say where the item does belong.
   sellable-categories: []
+  # Items nobody may list, also inside a shulker box or bundle: a material (elytra) or a custom item's key
+  # (ecoitems:ruby); /ah category shows the held item's key. /ah admin ban adds more without editing this file.
+  banned-items: []
   # Highest listing price, in the listing's currency; -1 disables the upper bound.
   max-price: -1
   # Listing fee charged to the seller when posting, in the listing's currency and rounded up

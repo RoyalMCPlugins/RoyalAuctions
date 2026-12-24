@@ -244,4 +244,18 @@ class RelogTest {
         verify(held.getInventory(), never()).addItem(any(ItemStack[].class));
         assertEquals(1, db.collectionItems(id).size());
     }
+
+    @Test void collectAllTakesWhatFitsAndKeepsTheRest() throws Exception {
+        for (int i = 0; i < 3; i++) stored(id);
+        ItemStack[] slots = new ItemStack[2];
+        when(held.getInventory().getStorageContents()).thenReturn(slots);
+        when(held.getInventory().addItem(any(ItemStack[].class))).thenAnswer(i -> {
+            slots[slots[0] == null ? 0 : 1] = item; return new HashMap<>();
+        });
+        List<String> done = new ArrayList<>();
+        service.claimAll(held, () -> done.add("reopen"));
+        assertEquals(1, db.collectionItems(id).size());
+        assertEquals(List.of("reopen"), done);
+        assertFalse(service.busy(id));
+    }
 }

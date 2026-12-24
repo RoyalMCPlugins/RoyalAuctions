@@ -364,6 +364,11 @@ public final class GuiManager {
             done.accept(false);
             return;
         }
+        if (service.isBanned(item)) {
+            messages.send(player, "sell.blacklisted");
+            done.accept(false);
+            return;
+        }
         if (!service.allowed(player, Action.SELL)) { done.accept(false); return; }
         UUID seller = player.getUniqueId();
         // Each attempt journals a capture before the slot check.
@@ -427,6 +432,7 @@ public final class GuiManager {
         CreateSession s = createSessions.get(player.getUniqueId());
         if (s == null || s.busy() || s.hasItem()) return;
         if (config.isUntradeable(expected)) { messages.send(player, "sell.untradeable"); return; }
+        if (service.isBanned(expected)) { messages.send(player, "sell.blacklisted"); return; }
         if (!service.allowed(player, Action.SELL)) return;
         s.busy(true);
         service.capture(player, slot, expected, id -> {
@@ -445,6 +451,7 @@ public final class GuiManager {
         if (s == null || s.busy() || s.hasItem()) return;
         if (clicked == null || clicked.isEmpty()) return;
         if (config.isUntradeable(clicked)) messages.send(player, "sell.untradeable");
+        else if (service.isBanned(clicked)) messages.send(player, "sell.blacklisted");
     }
 
     public void removeCreateItem(Player player) {
