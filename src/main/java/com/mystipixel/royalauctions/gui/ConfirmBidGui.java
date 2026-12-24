@@ -63,7 +63,7 @@ public final class ConfirmBidGui extends AuctionGui {
             lore.add(manager.t("your-bid", "price", manager.format(currency, amount)));
             lore.add("");
             lore.add(manager.t("ends-in", "time", manager.timeLeft(listing.expiresAt() - System.currentTimeMillis())));
-            inventory.setItem(itemSlot, GuiUtil.appendLore(listing.item(), lore));
+            inventory.setItem(itemSlot, GuiUtil.appendLore(manager.listingItem(listing), lore));
         }
     }
 

@@ -54,7 +54,16 @@ public final class MenuManager {
         if (!file.exists()) {
             plugin.saveResource("gui/" + fileName, false);
         }
-        return MenuTemplate.load(file, bundled("gui/" + fileName));
+        YamlConfiguration bundled = bundled("gui/" + fileName);
+        MenuTemplate template = MenuTemplate.load(file, bundled);
+        var missing = MenuTemplate.missingActions(YamlConfiguration.loadConfiguration(file), bundled);
+        if (!missing.isEmpty()) {
+            // info, not a warning: a server may have removed a button on purpose
+            plugin.getLogger().info("gui/" + fileName + " has no button for " + String.join(", ", missing)
+                    + ", which the bundled gui/" + fileName + " has. If it predates them, copy them from the bundled"
+                    + " file (or delete yours to get the new one).");
+        }
+        return template;
     }
 
     private YamlConfiguration bundled(String path) {

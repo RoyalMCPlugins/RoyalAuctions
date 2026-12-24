@@ -560,6 +560,11 @@ class AuctionTransactionsTest {
     void dropIndex(String name, String table) throws SQLException { sql("DROP INDEX " + name); }
     void downgradeTo(int version) throws SQLException {
         db.close();
+        if (version < 4) {
+            dropIndex("idx_ra_listings_status_currency_sort", "ra_listings");
+            dropIndex("idx_ra_listings_status_category_currency_sort", "ra_listings");
+            sql("ALTER TABLE ra_listings DROP COLUMN sort_price");
+        }
         if (version < 3) {
             dropIndex("idx_ra_listings_status_currency_price", "ra_listings");
             dropIndex("idx_ra_listings_status_category_currency_price", "ra_listings");
@@ -606,5 +611,99 @@ class AuctionTransactionsTest {
         }
         complete(tx.get(payout), true);
         assertEquals(DONE, tx.get(payout).state());
+    }
+
+    // Price sorts order an auction with bids by its current bid, not its starting price.
+    java.util.List<UUID> byPrice(SortOrder sort) throws SQLException {
+        return db.browse(new ListingQuery(null, null, null, null, sort), 0, 50)
+                .rows().stream().map(Listing::id).toList();
+    }
+
+    @Test void priceSortUsesTheCurrentBid() throws Exception {
+        var cheapStart = seedIn(ListingType.AUCTION, "money", 1);
+        var bin = seedIn(ListingType.BIN, "money", 50);
+        complete(bid(cheapStart, alice, 1000), true);
+        assertEquals(List.of(bin.id(), cheapStart.id()), byPrice(SortOrder.PRICE_LOW));
+        assertEquals(List.of(cheapStart.id(), bin.id()), byPrice(SortOrder.PRICE_HIGH));
+        var noBids = seedIn(ListingType.AUCTION, "money", 10);
+        assertEquals(List.of(noBids.id(), bin.id(), cheapStart.id()), byPrice(SortOrder.PRICE_LOW),
+                "an auction without bids sorts by its starting bid");
+    }
+
+    @Test void versionThreeRowsGetASortPrice() throws Exception {
+        downgradeTo(3);
+        long now = System.currentTimeMillis();
+        UUID bin = UUID.randomUUID(), auction = UUID.randomUUID();
+        String listing = "INSERT INTO ra_listings (id,seller_id,seller_name,item_data,display_name,category,type,price,current_bid,"
+                + "top_bidder_id,top_bidder_name,bid_count,created_at,expires_at,status) VALUES (?,?,'Seller','AQID','Old item','misc',?,?,?,?,?,?,?,?,'ACTIVE')";
+        sql(listing, bin, seller, "BIN", 50, 0, null, null, 0, now, now + 600_000);
+        sql(listing, auction, seller, "AUCTION", 1, 500, alice, "Alice", 1, now, now + 600_000);
+        open();
+        assertEquals(AuctionDatabase.SCHEMA_VERSION, schemaVersion());
+        assertEquals(List.of(bin, auction), byPrice(SortOrder.PRICE_LOW));
+    }
+
+    @Test void endedListingsLeaveBrowseBeforeTheSweep() throws Exception {
+        var ended = seed(ListingType.BIN); var live = seed(ListingType.BIN);
+        expireNow(ended);
+        assertEquals(List.of(live.id()), byPrice(SortOrder.NEWEST));
+        assertEquals(ListingStatus.ACTIVE, current(ended).status(), "still waiting for the sweep");
+    }
+
+    @Test void endedListingsAreRefusedAsEnded() throws Exception {
+        var bin = seed(ListingType.BIN); var auction = seed(ListingType.AUCTION);
+        expireNow(bin); expireNow(auction);
+        var buy = assertThrows(AuctionTransactions.Rejected.class, () -> tx.reserveBuy(bin.id(), alice, "Alice", 100, worker));
+        assertEquals("ended", buy.key);
+        var bidding = assertThrows(AuctionTransactions.Rejected.class, () -> bid(auction, alice, 200));
+        assertEquals("ended", bidding.key);
+        assertEquals(0, count("ra_operation_locks"));
+    }
+
+    @Test void expirySweepReadsInBatches() throws Exception {
+        for (int i = 0; i < 5; i++) expireNow(seed(ListingType.BIN));
+        long now = System.currentTimeMillis();
+        var first = db.dueExpirations(now, 3);
+        assertEquals(3, first.size());
+        var last = first.getLast();
+        var rest = db.dueExpirations(now, last.expiresAt(), last.id().toString(), 3);
+        assertEquals(2, rest.size(), "the next batch starts after the last one read");
+        var seen = first.stream().map(Listing::id).toList();
+        assertTrue(rest.stream().map(Listing::id).noneMatch(seen::contains));
+    }
+
+    @Test void missingSortPricesAreFilledIn() throws Exception {
+        var auction = seedIn(ListingType.AUCTION, "money", 1); var bin = seedIn(ListingType.BIN, "money", 50);
+        complete(bid(auction, alice, 500), true);
+        sql("UPDATE ra_listings SET sort_price=NULL");
+        db.fillMissingSortPrices();
+        assertEquals(List.of(bin.id(), auction.id()), byPrice(SortOrder.PRICE_LOW));
+    }
+
+    @Test void heldSalesTellTheSellerWhenTheySellNotWhenCollected() throws Exception {
+        tx.announceHeldSales(() -> true);
+        var l = seed(ListingType.BIN); complete(tx.reserveBuy(l.id(), alice, "Alice", 100, worker).operation(), true);
+        var events = db.peekEvents(seller).values();
+        assertEquals(List.of(OfflineEvent.SOLD_WAITING), events.stream().map(OfflineEvent::type).toList());
+        assertEquals(100, events.iterator().next().amount());
+        db.deleteEvents(List.copyOf(db.peekEvents(seller).keySet()));
+        complete(tx.unclaimedEarnings(seller).getFirst(), true);
+        assertTrue(db.peekEvents(seller).isEmpty(), "collecting is not a second sale notice");
+    }
+
+    @Test void wonAuctionWithHeldEarningsTellsTheSeller() throws Exception {
+        tx.announceHeldSales(() -> true);
+        var l = seed(ListingType.AUCTION); complete(bid(l, alice, 150), true);
+        expireNow(l);
+        assertTrue(tx.expire(l.id()));
+        assertEquals(List.of(OfflineEvent.SOLD_WAITING),
+                db.peekEvents(seller).values().stream().map(OfflineEvent::type).toList());
+    }
+
+    @Test void automaticPayoutsStillAnnounceOnPayment() throws Exception {
+        var l = seed(ListingType.BIN); complete(tx.reserveBuy(l.id(), alice, "Alice", 100, worker).operation(), true);
+        assertTrue(db.peekEvents(seller).isEmpty(), "nothing until the money moves");
+        complete(payout(), true);
+        assertEquals(List.of(OfflineEvent.SOLD), db.peekEvents(seller).values().stream().map(OfflineEvent::type).toList());
     }
 }

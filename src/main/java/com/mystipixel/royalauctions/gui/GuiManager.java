@@ -19,6 +19,7 @@ import com.mystipixel.royalauctions.search.SearchTerms;
 import com.mystipixel.royalauctions.service.AuctionService;
 import com.mystipixel.royalauctions.util.Players;
 import org.bukkit.Bukkit;
+import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.ItemStack;
@@ -447,7 +448,8 @@ public final class GuiManager {
     }
     public void endCreateSession(Player player, boolean refund) {
         CreateSession s = createSessions.remove(player.getUniqueId());
-        if (s != null && refund && s.collectionId() != null && !s.busy() && player.isOnline()) {
+        // a dead player's item stays in /ah collect: their inventory was already dropped
+        if (s != null && refund && s.collectionId() != null && !s.busy() && player.isOnline() && !player.isDead()) {
             service.claimById(player, s.collectionId(), () -> {});
         }
     }
@@ -611,6 +613,44 @@ public final class GuiManager {
     /** Translated item names and enchantment names that searches also match. */
     public SearchTerms searchTerms() {
         return searchTerms;
+    }
+
+    // stored items that failed to read, logged once each per run
+    private final java.util.Set<UUID> unreadableLogged = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** The stored item, or null when it no longer reads (corrupt row, data from a newer server). */
+    private ItemStack read(UUID id, java.util.function.Supplier<ItemStack> item) {
+        try {
+            return item.get();
+        } catch (RuntimeException | LinkageError e) {
+            if (unreadableLogged.add(id)) plugin.getLogger().warning("Stored auction item " + id
+                    + " no longer reads (" + e.getClass().getSimpleName() + "); it is shown as a barrier");
+            return null;
+        }
+    }
+
+    /** Whether the listing's item reads; a listing that doesn't is shown but can't be bought or bid on. */
+    public boolean readable(Listing listing) {
+        return read(listing.id(), listing::item) != null;
+    }
+
+    /** Whether the collection item reads. */
+    public boolean readable(CollectionItem item) {
+        return read(item.id(), item::item) != null;
+    }
+
+    /** The listing's item for a menu, or a barrier named after it when it no longer reads. */
+    public ItemStack listingItem(Listing listing) {
+        ItemStack item = read(listing.id(), listing::item);
+        return item != null ? item : GuiUtil.button(Material.BARRIER,
+                t("unreadable.name", "item", listing.displayName()), List.of(t("unreadable.lore")));
+    }
+
+    /** The collection item for a menu, or a barrier when it no longer reads. */
+    public ItemStack collectionItem(CollectionItem ci) {
+        ItemStack item = read(ci.id(), ci::item);
+        return item != null ? item : GuiUtil.button(Material.BARRIER,
+                t("unreadable.name", "item", t("unreadable.unknown")), List.of(t("unreadable.lore")));
     }
 
     /** Menu text from {@code messages.yml} ({@code gui.<key>}), placeholders filled in. */

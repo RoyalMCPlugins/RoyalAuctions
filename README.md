@@ -477,7 +477,7 @@ island servers all see the same listings, bids and collections.
   your item" line still only reaches a seller on the server where the bid was placed.
 - **One server runs the expiry sweep and the daily prune.** They run on whichever server holds the
   lease (`ra_lease`). If the sweep's server stops, another takes over within two sweep intervals;
-  set `expiry-sweep-minutes` the same on every server, because the holder's interval is the one that
+  set `expiry-sweep-seconds` the same on every server, because the holder's interval is the one that
   counts. The prune moves to another server a day after its server stops.
 - **Servers that start together take turns migrating the schema** (`ra_schema_version`). From this
   version on, an older RoyalAuctions refuses to start against a database a newer one has migrated.

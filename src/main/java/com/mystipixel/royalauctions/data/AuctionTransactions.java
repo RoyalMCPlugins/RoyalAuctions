@@ -33,6 +33,13 @@ public final class AuctionTransactions {
     }
     private final DataSource source;
     private final TxRunner runner;
+    // listings.manual-earnings-collection: a sale whose money waits in the collection queues a
+    // SOLD_WAITING notice when it settles, since no payout runs to announce it
+    private volatile java.util.function.BooleanSupplier announceHeldSales = () -> false;
+    /** Reads {@code listings.manual-earnings-collection}, so a reload applies to the next sale. */
+    public void announceHeldSales(java.util.function.BooleanSupplier setting) { announceHeldSales = setting; }
+    /** Payout {@code expiry} marking a sale already announced to the seller when it settled. */
+    static final long ANNOUNCED = 1;
     public AuctionTransactions(TxRunner runner) { this.runner = runner; this.source = runner.dataSource(); }
 
     /** Checks the tables are transactional; they are created by the schema migration. */
@@ -167,7 +174,8 @@ public final class AuctionTransactions {
             lock(c, "listing/" + listingId, id);
             Listing l = listing(c, listingId);
             long now = System.currentTimeMillis();
-            if (l.status() != ListingStatus.ACTIVE || !l.isAuction() || l.expiresAt() <= now || l.sellerId().equals(player))
+            if (l.status() == ListingStatus.ACTIVE && l.isAuction() && l.expiresAt() <= now) throw new Rejected("ended");
+            if (l.status() != ListingStatus.ACTIVE || !l.isAuction() || l.sellerId().equals(player))
                 throw new Rejected("bid-closed");
             double minimum = l.nextMinBid(increment.applyAsDouble(l.currentBid()));
             if (!Double.isFinite(minimum) || amount < minimum || (l.hasBids() && amount <= l.currentBid()))
@@ -185,6 +193,9 @@ public final class AuctionTransactions {
             lock(c, "listing/" + listingId, id);
             Listing l = listing(c, listingId);
             validMoney(l.price(), false);
+            // ended but not swept yet: say so rather than that the price changed
+            if (l.status() == ListingStatus.ACTIVE && !l.isAuction() && l.expiresAt() <= System.currentTimeMillis())
+                throw new Rejected("ended");
             if (l.status() != ListingStatus.ACTIVE || l.isAuction() || l.expiresAt() <= System.currentTimeMillis()
                     || l.sellerId().equals(player) || Double.compare(expectedPrice, l.price()) != 0)
                 throw new Rejected("price-changed");
@@ -280,7 +291,7 @@ public final class AuctionTransactions {
     public boolean finish(UUID id) throws SQLException {
         return transaction(c -> finish(c, id));
     }
-    private static boolean finish(Connection c, UUID id) throws SQLException {
+    private boolean finish(Connection c, UUID id) throws SQLException {
         // Acquire the write lock before reading, including on SQLite and MySQL REPEATABLE READ.
         int changed = update(c, "UPDATE ra_operations SET updated_at=updated_at+1 WHERE id=? AND state IN ('APPLIED','FAILED')", id);
         if (changed == 0) return false;
@@ -295,8 +306,8 @@ public final class AuctionTransactions {
         } else switch (o.kind) {
             case BID -> {
                 Listing l = listing(c, o.listing);
-                update(c, "UPDATE ra_listings SET current_bid=?,top_bidder_id=?,top_bidder_name=?,bid_count=bid_count+1,expires_at=? WHERE id=?",
-                        o.amount, o.player, o.playerName, o.expiry, o.listing);
+                update(c, "UPDATE ra_listings SET current_bid=?,top_bidder_id=?,top_bidder_name=?,bid_count=bid_count+1,expires_at=?,sort_price=? WHERE id=?",
+                        o.amount, o.player, o.playerName, o.expiry, Math.max(o.amount, l.price()), o.listing);
                 update(c, "INSERT INTO ra_bids(listing_id,bidder_id,bidder_name,amount,created_at) VALUES (?,?,?,?,?)",
                         o.listing, o.player, o.playerName, o.amount, o.created);
                 if (l.hasBids()) payout(c, key("refund/" + o.id), l, l.topBidderId(), l.topBidderName(), l.currentBid(), "OUTBID");
@@ -308,8 +319,11 @@ public final class AuctionTransactions {
             }
             case CLAIM -> update(c, "DELETE FROM ra_collection WHERE id=? AND owner_id=?", o.collection, o.player);
             case PAYOUT -> {
-                Listing l = listing(c, o.listing);
-                event(c, o.player, o.note, l.displayName(), o.amount, o.currency);
+                // a held sale was announced as SOLD_WAITING when it settled; collecting it is not news
+                if (!(o.expiry == ANNOUNCED && OfflineEvent.SOLD.equals(o.note))) {
+                    Listing l = listing(c, o.listing);
+                    event(c, o.player, o.note, l.displayName(), o.amount, o.currency);
+                }
             }
             case CAPTURE -> { /* The captured item is now available in collection. */ }
         }
@@ -322,15 +336,21 @@ public final class AuctionTransactions {
                 player, type, name, amount, System.currentTimeMillis(), currency);
     }
     private static void payout(Connection c, UUID id, Listing l, UUID player, String name, double amount, String reason) throws SQLException {
+        payout(c, id, l, player, name, amount, reason, 0);
+    }
+    private static void payout(Connection c, UUID id, Listing l, UUID player, String name, double amount, String reason,
+                               long expiry) throws SQLException {
         validMoney(amount, true);
         if (amount == 0) return;
         insert(c, new Operation(id, Kind.PAYOUT, State.READY, l.id(), null, player, name,
-                amount, 0, System.currentTimeMillis(), 0, null, reason, l.currency()));
+                amount, expiry, System.currentTimeMillis(), 0, null, reason, l.currency()));
     }
-    private static void settle(Connection c, Listing l, UUID buyer, String name, double price) throws SQLException {
+    private void settle(Connection c, Listing l, UUID buyer, String name, double price) throws SQLException {
         update(c, "UPDATE ra_listings SET status='SOLD',buyer_id=?,sold_at=? WHERE id=?", buyer, System.currentTimeMillis(), l.id());
         addItem(c, key("settlement/" + l.id()), buyer, l.itemData(), CollectionItem.Reason.PURCHASE, System.currentTimeMillis());
-        payout(c, key("sale/" + l.id()), l, l.sellerId(), l.sellerName(), price, "SOLD");
+        boolean held = announceHeldSales.getAsBoolean();
+        payout(c, key("sale/" + l.id()), l, l.sellerId(), l.sellerName(), price, OfflineEvent.SOLD, held ? ANNOUNCED : 0);
+        if (held && price > 0) event(c, l.sellerId(), OfflineEvent.SOLD_WAITING, l.displayName(), price, l.currency());
         if (l.isAuction()) event(c, buyer, "WON", l.displayName(), price, l.currency());
     }
 

@@ -36,7 +36,7 @@ public final class AuctionDatabase {
         SQLITE, MYSQL
     }
 
-    static final int SCHEMA_VERSION = 3;
+    static final int SCHEMA_VERSION = 4;
     private static final int CHUNK = 500;
     // A server that has not heartbeat for this long is gone; its row only mattered for /ah recovery.
     private static final long WORKER_RETENTION_MILLIS = 7L * 24 * 60 * 60 * 1000;
@@ -142,6 +142,17 @@ public final class AuctionDatabase {
                     createIndex(st, "idx_ra_listings_status_currency_price", "ra_listings(status, currency, price)");
                     createIndex(st, "idx_ra_listings_status_category_currency_price",
                             "ra_listings(status, category, currency, price)");
+                }
+            }
+            if (from < 4) {
+                try (Statement st = c.createStatement()) {
+                    // What a price sort orders by: the BIN price, or an auction's current bid once it has one.
+                    addColumn(st, "ra_listings", "sort_price", "DOUBLE PRECISION");
+                    st.executeUpdate("UPDATE ra_listings SET sort_price=CASE WHEN bid_count>0 AND current_bid>price "
+                            + "THEN current_bid ELSE price END");
+                    createIndex(st, "idx_ra_listings_status_currency_sort", "ra_listings(status, currency, sort_price)");
+                    createIndex(st, "idx_ra_listings_status_category_currency_sort",
+                            "ra_listings(status, category, currency, sort_price)");
                 }
             }
         });
@@ -306,8 +317,8 @@ public final class AuctionDatabase {
     static void insertListing(Connection c, Listing l, ListingStatus status) throws SQLException {
         String sql = "INSERT INTO ra_listings "
                 + "(id,seller_id,seller_name,item_data,display_name,category,tier,type,price,"
-                + "current_bid,top_bidder_id,top_bidder_name,bid_count,created_at,expires_at,status,enchantments,currency) "
-                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+                + "current_bid,top_bidder_id,top_bidder_name,bid_count,created_at,expires_at,status,enchantments,currency,sort_price) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
         try (PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, l.id().toString());
             ps.setString(2, l.sellerId().toString());
@@ -327,6 +338,7 @@ public final class AuctionDatabase {
             ps.setString(16, status.name());
             ps.setString(17, l.enchantmentIndex());
             ps.setString(18, l.currency());
+            ps.setDouble(19, l.hasBids() ? Math.max(l.price(), l.currentBid()) : l.price());
             ps.executeUpdate();
         }
     }
@@ -399,7 +411,7 @@ public final class AuctionDatabase {
      */
     public ListingPage browse(ListingQuery query, int page, int perPage, int knownTotal) throws SQLException {
         List<Object> params = new ArrayList<>();
-        String where = buildWhere(query, params);
+        String where = buildWhere(query, params, System.currentTimeMillis());
 
         int total = knownTotal;
         if (total <= 0) {
@@ -439,8 +451,10 @@ public final class AuctionDatabase {
         return new ListingPage(rows, total);
     }
 
-    private static String buildWhere(ListingQuery query, List<Object> params) {
-        StringBuilder where = new StringBuilder("WHERE status='ACTIVE'");
+    // now: listings past their end time are left out even before the expiry sweep settles them
+    static String buildWhere(ListingQuery query, List<Object> params, long now) {
+        StringBuilder where = new StringBuilder("WHERE status='ACTIVE' AND expires_at > ?");
+        params.add(now);
         // Ids are stored lowercase; wrapping the column in LOWER() would defeat the index.
         if (query.category() != null) {
             where.append(" AND category = ?");
@@ -489,8 +503,9 @@ public final class AuctionDatabase {
         return switch (sort) {
             case OLDEST -> "created_at ASC, id ASC";
             // Prices in different currencies don't compare, so each currency's listings stay together.
-            case PRICE_LOW -> "currency ASC, price ASC, id ASC";
-            case PRICE_HIGH -> "currency ASC, price DESC, id ASC";
+            // sort_price is the current bid of an auction that has bids, so a 1-coin start with a big bid sorts by the bid.
+            case PRICE_LOW -> "currency ASC, sort_price ASC, id ASC";
+            case PRICE_HIGH -> "currency ASC, sort_price DESC, id ASC";
             case ENDING_SOON -> "expires_at ASC, id ASC";
             case NEWEST -> "created_at DESC, id ASC";
         };
@@ -601,11 +616,30 @@ public final class AuctionDatabase {
         }
     }
 
-    public List<Listing> dueExpirations(long now) throws SQLException {
+    /** Sets sort_price on active rows written without it (an older server on the same MySQL database). */
+    public void fillMissingSortPrices() throws SQLException {
+        try (Connection c = dataSource.getConnection(); Statement st = c.createStatement()) {
+            st.executeUpdate("UPDATE ra_listings SET sort_price=CASE WHEN bid_count>0 AND current_bid>price "
+                    + "THEN current_bid ELSE price END WHERE status='ACTIVE' AND sort_price IS NULL");
+        }
+    }
+
+    /** At most {@code limit} listings past their end time, oldest first. */
+    public List<Listing> dueExpirations(long now, int limit) throws SQLException {
+        return dueExpirations(now, Long.MIN_VALUE, "", limit);
+    }
+
+    /** As {@link #dueExpirations(long, int)}, after the listing at ({@code afterExpiry}, {@code afterId}) in that order. */
+    public List<Listing> dueExpirations(long now, long afterExpiry, String afterId, int limit) throws SQLException {
         List<Listing> out = new ArrayList<>();
-        String sql = "SELECT * FROM ra_listings WHERE status='ACTIVE' AND expires_at<=?";
+        String sql = "SELECT * FROM ra_listings WHERE status='ACTIVE' AND expires_at<=? "
+                + "AND (expires_at>? OR (expires_at=? AND id>?)) ORDER BY expires_at, id LIMIT ?";
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setLong(1, now);
+            ps.setLong(2, afterExpiry);
+            ps.setLong(3, afterExpiry);
+            ps.setString(4, afterId);
+            ps.setInt(5, limit);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     out.add(mapListing(rs));

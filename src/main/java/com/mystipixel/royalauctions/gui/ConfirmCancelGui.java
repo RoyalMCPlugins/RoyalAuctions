@@ -44,7 +44,7 @@ public final class ConfirmCancelGui extends AuctionGui {
             lore.add(manager.t("price", "price", manager.format(listing.currency(), listing.displayPrice())));
             lore.add("");
             lore.add(manager.t("cancel-returns"));
-            inventory.setItem(itemSlot, GuiUtil.appendLore(listing.item(), lore));
+            inventory.setItem(itemSlot, GuiUtil.appendLore(manager.listingItem(listing), lore));
         }
     }
 

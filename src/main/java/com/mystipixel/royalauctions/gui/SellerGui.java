@@ -83,9 +83,9 @@ public final class SellerGui extends AuctionGui {
                     ? manager.t("own-listing")
                     : manager.t(listing.isAuction() ? "click-bid" : "click-buy"));
 
-            ItemStack icon = GuiUtil.appendLore(listing.item(), lore);
+            ItemStack icon = GuiUtil.appendLore(manager.listingItem(listing), lore);
             inventory.setItem(slot, icon);
-            slotToListing.put(slot, listing);
+            if (manager.readable(listing)) slotToListing.put(slot, listing);
         }
     }
 

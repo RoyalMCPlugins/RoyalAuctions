@@ -13,6 +13,8 @@ public record OfflineEvent(String type, String item, double amount, long created
     }
 
     public static final String SOLD = "SOLD";
+    /** Sold with manual earnings collection on: the money waits in the collection. */
+    public static final String SOLD_WAITING = "SOLD_WAITING";
     public static final String OUTBID = "OUTBID";
     public static final String WON = "WON";
     public static final String EXPIRED = "EXPIRED";
