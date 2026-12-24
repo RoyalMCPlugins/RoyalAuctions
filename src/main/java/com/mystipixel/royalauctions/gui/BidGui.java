@@ -58,7 +58,7 @@ public final class BidGui extends AuctionGui {
                 lore.add(manager.t("no-bids"));
             }
             lore.add(manager.t("ends-in", "time", manager.timeLeft(remaining)));
-            inventory.setItem(itemSlot, GuiUtil.appendLore(listing.item(), lore));
+            inventory.setItem(itemSlot, GuiUtil.appendLore(manager.listingItem(listing), lore));
         }
     }
 

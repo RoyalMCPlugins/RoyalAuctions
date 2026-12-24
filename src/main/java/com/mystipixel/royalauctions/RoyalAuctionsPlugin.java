@@ -404,7 +404,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         metrics.addCustomChart(new SimplePie("storage_backend",
                 () -> getConfig().getString("storage.type", "SQLITE").toUpperCase(Locale.ROOT)));
         metrics.addCustomChart(new SimplePie("confirm_purchase",
-                () -> String.valueOf(getConfig().getBoolean("settings.confirm-purchase", true))));
+                () -> String.valueOf(getConfig().getBoolean("confirmations.purchase", true))));
         metrics.addCustomChart(new SimplePie("eco_items_hooked",
                 () -> String.valueOf(getServer().getPluginManager().isPluginEnabled("EcoItems"))));
     }

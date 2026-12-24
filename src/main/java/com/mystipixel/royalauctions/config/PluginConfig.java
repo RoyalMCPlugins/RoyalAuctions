@@ -100,7 +100,10 @@ public final class PluginConfig {
         this.antiSnipeSeconds = Math.max(0, bidding.getLong("anti-snipe-seconds", 60));
 
         this.defaultSort = SortOrder.fromString(c.getString("default-sort"), SortOrder.NEWEST);
-        this.expirySweepTicks = Math.max(1, c.getLong("expiry-sweep-minutes", 5)) * 60L * 20L;
+        // expiry-sweep-seconds replaced expiry-sweep-minutes; a config that only has the old key keeps it
+        long sweepSeconds = c.isSet("expiry-sweep-seconds") || !c.isSet("expiry-sweep-minutes")
+                ? c.getLong("expiry-sweep-seconds", 60) : c.getLong("expiry-sweep-minutes", 5) * 60L;
+        this.expirySweepTicks = Math.max(10, sweepSeconds) * 20L;
         this.closedRetentionDays = Math.max(0, c.getInt("closed-retention-days", 90));
         // an old config.yml without the list still refuses RoyalJoin's hotbar items
         this.untradeable = UntradeableKeys.parse(c.isList("untradeable-pdc-keys")

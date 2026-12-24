@@ -77,6 +77,8 @@ collection:
   # The currency of some earnings is not available right now; they stay to be collected later.
   earnings-unavailable: "{prefix}&eYour {currency} earnings can't be paid right now. They stay here for later."
   no-earnings: "{prefix}&7You have no sale earnings to collect."
+  # The stored item no longer reads; it stays in the collection.
+  unreadable: "{prefix}&cThat item can't be read right now, so it stays in your collection. Ask staff."
   # Sent a few seconds after join when items or sale earnings are waiting in the collection, for
   # example an item that was being listed when the player left. Not sent when the "away" summary
   # below already points at /ah collect. Placeholders: {items} (number of items), {earnings} (money).
@@ -119,6 +121,8 @@ bid:
 away:
   header: "{prefix}&6Recent auction activity:"
   sold: "{prefix} &a✔ Sold &f{item}&a for &f{amount}&a."
+  # With listings.manual-earnings-collection on: the money waits in the collection.
+  sold-waiting: "{prefix} &a✔ Sold &f{item}&a for &f{amount}&a — collect your earnings in &e/ah collect&a."
   outbid: "{prefix} &c⇧ Outbid on &f{item}&c — your &f{amount}&c was refunded."
   won: "{prefix} &6★ Won &f{item}&6 for &f{amount}&6 — claim it with &e/ah collect&6."
   expired: "{prefix} &e{count} listing(s) expired &7— &f/ah collect&7."
@@ -152,6 +156,7 @@ exchange:
     bid-closed: "This auction is no longer accepting your bid."
     bid-too-low: "The bid must meet the current minimum: {minimum}"
     price-changed: "This purchase is no longer available at that price."
+    ended: "This listing has ended."
     invalid-duration: "Invalid listing duration."
     item-changed: "The selected item changed."
     listing-limit: "You have reached your listing limit."
@@ -259,6 +264,12 @@ gui:
   click-remove-item: "&7Click to remove and return it to your inventory"
   collection-reason: "&7Reason: &f{reason}"
   click-claim: "&eClick to claim"
+  # A stored item that no longer reads (a corrupt row, or data from a newer server version).
+  unreadable:
+    name: "&c{item} &7(unreadable)"
+    unknown: "Unknown item"
+    lore: "&7This item can't be shown right now. Ask staff."
+    cannot-claim: "&cCan't be claimed right now"
   reason:
     purchase: "Purchase"
     expired: "Expired listing"

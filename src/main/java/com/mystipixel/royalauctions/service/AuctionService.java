@@ -33,6 +33,8 @@ import java.util.logging.Level;
 public final class AuctionService {
     public static final String EXPIRY_JOB = "expiry";
     public static final String PRUNE_JOB = "prune";
+    // listings settled per sweep; after long downtime the rest follow on the next sweeps
+    static final int EXPIRY_BATCH = 200;
     private final JavaPlugin plugin;
     private final AuctionDatabase db;
     private final AuctionTransactions transactions;
@@ -81,6 +83,7 @@ public final class AuctionService {
         this.plugin = plugin; this.db = db; this.transactions = db.transactions(); this.currencies = currencies;
         this.config = config; this.categories = categories; this.tiers = tiers;
         this.messages = messages; this.econGuard = econGuard; this.workers = workers;
+        transactions.announceHeldSales(config::manualEarnings);
         // New exchanges use the database journal; old file receipts retain their original IDs.
         legacyPayments = new PendingPayments(new PaymentJournal(plugin.getDataFolder().toPath().resolve("payments")),
                 vault, econGuard, plugin.getLogger());
@@ -242,6 +245,8 @@ public final class AuctionService {
     private void sold(Listing l, UUID buyer, String buyerName, double price) {
         Bukkit.getPluginManager().callEvent(new AuctionSoldEvent(l.id(), l.sellerId(), l.sellerName(), buyer, buyerName,
                 price, l.currency(), l.displayName(), l.isAuction()));
+        // with manual collection no payout runs at once, so the settlement queued the seller's notice
+        if (config.manualEarnings()) eventReady.accept(l.sellerId());
         if (money(l.currency())) {
             ItemStack item = null;
             try { item = l.item(); } catch (Throwable unreadable) { /* reported without its worth */ }
@@ -388,8 +393,17 @@ public final class AuctionService {
             try {
                 var r = transactions.reserveClaim(id, owner, name, worker);
                 effects.execute(r.operation().id(), () -> {
-                    if (!Players.isCurrent(player)) return false;
-                    ItemStack item = r.item().item();
+                    // a dead player's inventory is already dropped; added now, the item would vanish on respawn
+                    if (!Players.isCurrent(player) || player.isDead()) return false;
+                    ItemStack item;
+                    try { item = r.item().item(); }
+                    catch (RuntimeException | LinkageError unreadable) {
+                        // nothing moved yet: refuse, so the item stays in the collection instead of being held
+                        plugin.getLogger().warning("Collection item " + id + " of " + name + " no longer reads ("
+                                + unreadable.getClass().getSimpleName() + "); it stays in the collection");
+                        messages.send(player, "collection.unreadable");
+                        return false;
+                    }
                     if (!hasRoom(player, item)) { messages.send(player, "collection.full-inventory"); return false; }
                     // On the main thread, capacity cannot change between the check and the add.
                     if (!player.getInventory().addItem(item).isEmpty())
@@ -584,7 +598,7 @@ public final class AuctionService {
         } catch (Exception e) { logError("settling expired auctions", e); }
     }
     private void settleExpired() throws SQLException {
-        for (Listing l : db.dueExpirations(System.currentTimeMillis())) {
+        for (Listing l : db.dueExpirations(System.currentTimeMillis(), EXPIRY_BATCH)) {
             try {
                 if (transactions.expire(l.id())) {
                     Listing settled = db.getListing(l.id()).orElse(l);

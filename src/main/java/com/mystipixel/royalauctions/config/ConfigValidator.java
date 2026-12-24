@@ -67,15 +67,27 @@ public final class ConfigValidator {
             return;
         }
         java.util.List<String> missing = new java.util.ArrayList<>();
-        for (String key : defaults.getKeys(false)) {
-            if (!file.isSet(key)) {
-                missing.add(key);
-            }
+        for (String key : defaults.getKeys(true)) {
+            // a missing section is named once, not key by key; server-defined maps are left alone
+            if (file.isSet(key) || defaults.isConfigurationSection(key) || userDefined(key)) continue;
+            int dot = key.lastIndexOf('.');
+            if (dot > 0 && !file.isSet(key.substring(0, dot))) continue;
+            missing.add(key);
         }
+        for (String key : defaults.getKeys(false)) {
+            if (!file.isSet(key) && !userDefined(key)) missing.add(key);
+        }
+        java.util.Collections.sort(missing);
         if (!missing.isEmpty()) {
             plugin.getLogger().info("config.yml predates these settings, so their defaults apply: "
                     + String.join(", ", missing) + ". Copy them from the bundled config.yml to change them.");
         }
+    }
+
+    // Maps whose entries are the server's own (currency ids, tier icons), and renamed keys whose old name still works.
+    private boolean userDefined(String key) {
+        if (key.startsWith("currencies.") || key.startsWith("tiers.icons.")) return true;
+        return key.equals("expiry-sweep-seconds") && plugin.getConfig().isSet("expiry-sweep-minutes");
     }
 
     private void warn(String message) {

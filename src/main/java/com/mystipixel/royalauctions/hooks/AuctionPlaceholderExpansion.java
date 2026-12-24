@@ -9,7 +9,7 @@ import org.jetbrains.annotations.NotNull;
 /**
  * Placeholders:
  *   %royalauctions_active%       total active listings (cached)
- *   %royalauctions_max_listings% per-player listing limit
+ *   %royalauctions_max_listings% the player's listing limit (-1 = unlimited); max-per-player when offline
  *   %royalauctions_fee_percent%  listing fee percentage
  *   %royalauctions_min_price%    minimum listing price
  */
@@ -51,7 +51,9 @@ public final class AuctionPlaceholderExpansion extends PlaceholderExpansion {
     public String onRequest(OfflinePlayer player, @NotNull String params) {
         return switch (params.toLowerCase(java.util.Locale.ROOT)) {
             case "active" -> String.valueOf(service.activeCache());
-            case "max_listings" -> String.valueOf(config.maxPerPlayer());
+            // permissions are only known for an online player
+            case "max_listings" -> String.valueOf(player != null && player.getPlayer() != null
+                    ? service.listingLimit(player.getPlayer()) : config.maxPerPlayer());
             case "fee_percent" -> String.format("%.1f", config.feePercent() * 100);
             case "min_price" -> vault.format(config.minPrice());
             default -> null;

@@ -78,9 +78,9 @@ public final class BidsGui extends AuctionGui {
             lore.add("");
             lore.add(manager.t(winning ? "winning" : "click-bid-again"));
 
-            ItemStack icon = GuiUtil.appendLore(listing.item(), lore);
+            ItemStack icon = GuiUtil.appendLore(manager.listingItem(listing), lore);
             inventory.setItem(slot, icon);
-            slotToListing.put(slot, listing);
+            if (manager.readable(listing)) slotToListing.put(slot, listing);
         }
     }
 

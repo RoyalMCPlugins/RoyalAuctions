@@ -70,7 +70,7 @@ public final class ListingsGui extends AuctionGui {
             lore.add(manager.t("ends-in", "time", manager.timeLeft(remaining)));
             lore.add("");
             lore.add(manager.t(listing.hasBids() ? "cannot-cancel" : "right-click-cancel"));
-            ItemStack icon = GuiUtil.appendLore(listing.item(), lore);
+            ItemStack icon = GuiUtil.appendLore(manager.listingItem(listing), lore);
             inventory.setItem(slot, icon);
             slotToListing.put(slot, listing);
         }

@@ -194,8 +194,10 @@ command-aliases: []
 untradeable-pdc-keys:
   - royaljoin:item-id
 
-# How often (in minutes) the plugin sweeps for expired listings.
-expiry-sweep-minutes: 5
+# How often (in seconds, at least 10) the plugin settles ended listings: returns unsold items, and
+# gives auction winners their item and sellers their money. Ended listings leave browse at once.
+# Older configs with expiry-sweep-minutes keep that value until this key is added.
+expiry-sweep-seconds: 60
 
 # Days closed listings (sold / expired / cancelled) and their bid history are
 # kept as an audit trail. 0 = keep forever.

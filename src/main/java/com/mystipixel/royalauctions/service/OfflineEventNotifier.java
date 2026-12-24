@@ -199,6 +199,10 @@ public final class OfflineEventNotifier implements Listener {
             String amount = currencies.format(event.currency(), event.amount());
             switch (event.type()) {
                 case OfflineEvent.SOLD -> messages.send(player, "away.sold", "item", item, "amount", amount);
+                case OfflineEvent.SOLD_WAITING -> {
+                    messages.send(player, "away.sold-waiting", "item", item, "amount", amount);
+                    pointedAtCollect = true;
+                }
                 case OfflineEvent.OUTBID -> messages.send(player, "away.outbid", "item", item, "amount", amount);
                 case OfflineEvent.WON -> {
                     messages.send(player, "away.won", "item", item, "amount", amount);

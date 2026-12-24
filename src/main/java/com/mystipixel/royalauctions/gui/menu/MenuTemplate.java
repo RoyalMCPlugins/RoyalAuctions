@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * A menu loaded from a {@code gui/*.yml} file in the EcoMenus dialect:
@@ -150,6 +151,34 @@ public final class MenuTemplate {
         }
 
         return new MenuTemplate(title, rows, mask, regions, slots, cfg);
+    }
+
+    /**
+     * Button actions the bundled copy of a menu has and the server's file lacks, such as a button added in a
+     * newer version (the earnings button, the currency toggle). Upgraded servers keep their own layout, so
+     * these are only reported, never added.
+     */
+    public static Set<String> missingActions(ConfigurationSection server, ConfigurationSection bundled) {
+        Set<String> missing = actions(bundled);
+        missing.removeAll(actions(server));
+        return missing;
+    }
+
+    // the recognised click effect ids of every button, lowercase
+    private static Set<String> actions(ConfigurationSection cfg) {
+        Set<String> out = new java.util.TreeSet<>();
+        for (Map<?, ?> raw : cfg.getMapList("slots")) {
+            for (String click : List.of("left-click", "right-click")) {
+                if (!(raw.get(click) instanceof List<?> list)) continue;
+                for (Object entry : list) {
+                    if (entry instanceof Map<?, ?> m && m.get("id") != null) {
+                        String id = String.valueOf(m.get("id")).toLowerCase(Locale.ROOT);
+                        if (MenuAction.fromEffectId(id) != MenuAction.NONE) out.add(id);
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     // The first recognised effect id in a click list becomes the slot's action.
