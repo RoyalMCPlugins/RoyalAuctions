@@ -1,3 +1,25 @@
+## 2026.52.1 - 2026-12-24
+
+### Before you update
+- **Back up first.** Copy `plugins/RoyalAuctions/` and your database. The database is upgraded at the first start and older versions refuse to open it afterwards.
+- Servers that share one MySQL database have to be stopped and updated together.
+- With RoyalSkyblock, sale money and bid refunds are paid while the player is online on a profile that may use auctions. Until then the money waits, and it is paid by itself shortly after they join or change profile. While RoyalSkyblock is installed but not running, the auction house is closed.
+- A `config.yml` with a YAML error now stops the plugin at startup. The console names the line.
+- New settings are not added to an existing `config.yml`. The log lists the ones that are missing.
+
+### Features
+- Optional sale tax, taken from the seller's payout (`listings.tax`). Off by default. Listings keep the tax they were created with.
+- Staff tools: `/ah admin view`, `remove`, `remove-all`, `ban`, `unban` and `bans`.
+- Collect everything at once with `/ah collect all` or a button in the collection menu. If you already have a `gui/collection.yml`, copy the `collect-all` button into it.
+- Placeholders per player for listings, bids, outbid auctions, items to collect and earnings.
+- RoyalSkyblock can keep gamemodes such as Ironman out of listing, bidding, buying and collecting.
+- An event other plugins can cancel before a player lists, bids, buys or collects.
+
+### Fixes
+- Items and payments are saved with the RoyalSkyblock profile, so both stay correct after a crash.
+- Auctions sort by their current bid.
+- One listing that can't be settled no longer holds up the others.
+
 ## 2026.52.0 - 2026-12-23
 
 ### Features
