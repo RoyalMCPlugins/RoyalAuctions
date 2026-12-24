@@ -69,13 +69,10 @@ public final class ConfigValidator {
         java.util.List<String> missing = new java.util.ArrayList<>();
         for (String key : defaults.getKeys(true)) {
             // a missing section is named once, not key by key; server-defined maps are left alone
-            if (file.isSet(key) || defaults.isConfigurationSection(key) || userDefined(key)) continue;
+            if (file.isSet(key) || userDefined(key)) continue;
             int dot = key.lastIndexOf('.');
-            if (dot > 0 && !file.isSet(key.substring(0, dot))) continue;
-            missing.add(key);
-        }
-        for (String key : defaults.getKeys(false)) {
-            if (!file.isSet(key) && !userDefined(key)) missing.add(key);
+            // named at the highest missing level: a top-level key, or one whose parent section is there
+            if (dot < 0 || file.isSet(key.substring(0, dot))) missing.add(key);
         }
         java.util.Collections.sort(missing);
         if (!missing.isEmpty()) {

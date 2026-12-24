@@ -662,7 +662,22 @@ class AuctionTransactionsTest {
 
     @Test void expirySweepReadsInBatches() throws Exception {
         for (int i = 0; i < 5; i++) expireNow(seed(ListingType.BIN));
-        assertEquals(3, db.dueExpirations(System.currentTimeMillis(), 3).size());
+        long now = System.currentTimeMillis();
+        var first = db.dueExpirations(now, 3);
+        assertEquals(3, first.size());
+        var last = first.getLast();
+        var rest = db.dueExpirations(now, last.expiresAt(), last.id().toString(), 3);
+        assertEquals(2, rest.size(), "the next batch starts after the last one read");
+        var seen = first.stream().map(Listing::id).toList();
+        assertTrue(rest.stream().map(Listing::id).noneMatch(seen::contains));
+    }
+
+    @Test void missingSortPricesAreFilledIn() throws Exception {
+        var auction = seedIn(ListingType.AUCTION, "money", 1); var bin = seedIn(ListingType.BIN, "money", 50);
+        complete(bid(auction, alice, 500), true);
+        sql("UPDATE ra_listings SET sort_price=NULL");
+        db.fillMissingSortPrices();
+        assertEquals(List.of(bin.id(), auction.id()), byPrice(SortOrder.PRICE_LOW));
     }
 
     @Test void heldSalesTellTheSellerWhenTheySellNotWhenCollected() throws Exception {

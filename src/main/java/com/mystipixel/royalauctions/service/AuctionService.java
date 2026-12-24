@@ -35,6 +35,7 @@ public final class AuctionService {
     public static final String PRUNE_JOB = "prune";
     // listings settled per sweep; after long downtime the rest follow on the next sweeps
     static final int EXPIRY_BATCH = 200;
+    private static final long EXPIRY_BUDGET_MILLIS = 20_000;
     private final JavaPlugin plugin;
     private final AuctionDatabase db;
     private final AuctionTransactions transactions;
@@ -592,13 +593,29 @@ public final class AuctionService {
         if (workers.closing()) return;
         try {
             // held across two sweeps, so another server only takes over when this one stops sweeping
-            if (holdsLease(EXPIRY_JOB, Duration.ofMillis(config.expirySweepTicks() * 50L * 2)))
+            if (holdsLease(EXPIRY_JOB, Duration.ofMillis(config.expirySweepTicks() * 50L * 2))) {
+                // rows a server still on an older version listed or bid on have no current sort price
+                db.fillMissingSortPrices();
                 settleExpired();
+            }
             activeCache = db.countActive();
         } catch (Exception e) { logError("settling expired auctions", e); }
     }
+    // Batches in (expires_at, id) order, each after the last one read, so listings expire() keeps refusing
+    // (one held for /ah recovery) cannot block the rest. Stops after a time budget; the next sweep resumes.
     private void settleExpired() throws SQLException {
-        for (Listing l : db.dueExpirations(System.currentTimeMillis(), EXPIRY_BATCH)) {
+        long now = System.currentTimeMillis(), deadline = now + EXPIRY_BUDGET_MILLIS;
+        Listing last = null;
+        while (!workers.closing()) {
+            List<Listing> batch = db.dueExpirations(now, last == null ? Long.MIN_VALUE : last.expiresAt(),
+                    last == null ? "" : last.id().toString(), EXPIRY_BATCH);
+            settle(batch);
+            if (batch.size() < EXPIRY_BATCH || System.currentTimeMillis() > deadline) return;
+            last = batch.getLast();
+        }
+    }
+    private void settle(List<Listing> due) {
+        for (Listing l : due) {
             try {
                 if (transactions.expire(l.id())) {
                     Listing settled = db.getListing(l.id()).orElse(l);

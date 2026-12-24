@@ -616,13 +616,30 @@ public final class AuctionDatabase {
         }
     }
 
-    /** At most {@code limit} listings past their end time, oldest first; the sweep reads the next batch on its next run. */
+    /** Sets sort_price on active rows written without it (an older server on the same MySQL database). */
+    public void fillMissingSortPrices() throws SQLException {
+        try (Connection c = dataSource.getConnection(); Statement st = c.createStatement()) {
+            st.executeUpdate("UPDATE ra_listings SET sort_price=CASE WHEN bid_count>0 AND current_bid>price "
+                    + "THEN current_bid ELSE price END WHERE status='ACTIVE' AND sort_price IS NULL");
+        }
+    }
+
+    /** At most {@code limit} listings past their end time, oldest first. */
     public List<Listing> dueExpirations(long now, int limit) throws SQLException {
+        return dueExpirations(now, Long.MIN_VALUE, "", limit);
+    }
+
+    /** As {@link #dueExpirations(long, int)}, after the listing at ({@code afterExpiry}, {@code afterId}) in that order. */
+    public List<Listing> dueExpirations(long now, long afterExpiry, String afterId, int limit) throws SQLException {
         List<Listing> out = new ArrayList<>();
-        String sql = "SELECT * FROM ra_listings WHERE status='ACTIVE' AND expires_at<=? ORDER BY expires_at, id LIMIT ?";
+        String sql = "SELECT * FROM ra_listings WHERE status='ACTIVE' AND expires_at<=? "
+                + "AND (expires_at>? OR (expires_at=? AND id>?)) ORDER BY expires_at, id LIMIT ?";
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setLong(1, now);
-            ps.setInt(2, limit);
+            ps.setLong(2, afterExpiry);
+            ps.setLong(3, afterExpiry);
+            ps.setString(4, afterId);
+            ps.setInt(5, limit);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     out.add(mapListing(rs));

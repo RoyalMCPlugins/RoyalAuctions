@@ -143,6 +143,8 @@ exchange:
   # The listing's currency (or the one picked to sell in) is not registered or not enabled right now.
   currency-unavailable: "{prefix}&cThat currency is unavailable right now. Try again later."
   purchased: "{prefix}&aPurchase completed. Your item is saved in &f/ah collect&a."
+  # The listed item no longer reads (a corrupt row, or data from a newer server version).
+  unreadable: "{prefix}&cThat item can't be read right now, so it can't be bought or bid on."
   # Shown when EconGuard refuses a bid or purchase (enforcement.block-flagged-trades on, player flagged).
   # The other side is not told why: a flag is staff business.
   restricted-self: "{prefix}&cYour account can't trade right now. Contact staff if you think this is a mistake."
