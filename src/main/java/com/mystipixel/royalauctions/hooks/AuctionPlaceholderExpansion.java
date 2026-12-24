@@ -11,6 +11,7 @@ import org.jetbrains.annotations.NotNull;
  *   %royalauctions_active%       total active listings (cached)
  *   %royalauctions_max_listings% the player's listing limit (-1 = unlimited); max-per-player when offline
  *   %royalauctions_fee_percent%  listing fee percentage
+ *   %royalauctions_tax_percent%  sale tax percentage, before a mayor perk (0 = off)
  *   %royalauctions_min_price%    minimum listing price
  */
 public final class AuctionPlaceholderExpansion extends PlaceholderExpansion {
@@ -55,6 +56,7 @@ public final class AuctionPlaceholderExpansion extends PlaceholderExpansion {
             case "max_listings" -> String.valueOf(player != null && player.getPlayer() != null
                     ? service.listingLimit(player.getPlayer()) : config.maxPerPlayer());
             case "fee_percent" -> String.format("%.1f", config.feePercent() * 100);
+            case "tax_percent" -> AuctionService.percent(config.taxPercent());
             case "min_price" -> vault.format(config.minPrice());
             default -> null;
         };

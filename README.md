@@ -21,6 +21,7 @@ Part of a suite with [RoyalBank](https://github.com/RoyalMCPlugins/RoyalBank),
 - [Categories](#categories)
 - [Item tiers](#item-tiers)
 - [Confirmations](#confirmations)
+- [Sale tax](#sale-tax)
 - [Mayor fee discounts](#mayor-fee-discounts)
 - [Currencies](#currencies)
 - [Storage](#storage)
@@ -357,6 +358,26 @@ refunds are still paid at once, and turning the option off pays out whatever is 
 Existing installs keep their `gui/collection.yml`; copy the `earnings` slot from the bundled file to
 get the button (effect `ah_claim_earnings`, placeholder `%earnings%`).
 
+## Sale tax
+
+Off by default. `listings.tax.percent` (and an optional `minimum`) is taken from the seller's payout when
+a listing sells: from the price of a buy-now purchase, or the winning bid of an auction. The buyer pays
+the listed price either way, and the tax leaves the economy.
+
+```yaml
+listings:
+  tax:
+    percent: 0.01     # 1% of the final price
+    minimum: 0.0
+```
+
+- A listing keeps the tax it was created with, so turning the tax on, changing it or a new mayor never
+  touches listings already up.
+- The confirm screen shows the tax, and for a buy-now listing what the seller will receive. In a custom
+  `gui/confirm-auction.yml`, `%tax%` is the rate.
+- EconGuard gets the full price as the seller's income and the tax as its own `sale-tax` payment.
+- `%royalauctions_tax_percent%` is the configured rate.
+
 ## Mayor fee discounts
 
 With RoyalMayors installed, a mayor perk can change a seller's listing fee. The percent part and
@@ -365,6 +386,9 @@ kept within `listings.fee.mayor-multiplier-min` (default `0.25`) and `mayor-mult
 `1.0`), and a fee that isn't zero never drops below 0.01 (or 1 in a currency without decimals). The
 confirm screen shows the discounted fee and confirming charges exactly that. Without RoyalMayors,
 fees are unchanged.
+
+A perk on `auction_tax` changes the [sale tax](#sale-tax) the same way, within
+`listings.tax.mayor-multiplier-min` and `-max`; the perk in force when the item is listed counts.
 
 ## Currencies
 

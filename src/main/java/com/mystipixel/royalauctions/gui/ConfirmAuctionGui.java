@@ -1,6 +1,8 @@
 package com.mystipixel.royalauctions.gui;
 
+import com.mystipixel.royalauctions.currency.Amounts;
 import com.mystipixel.royalauctions.data.ListingType;
+import com.mystipixel.royalauctions.data.TaxTerms;
 import com.mystipixel.royalauctions.gui.menu.MenuTemplate;
 import com.mystipixel.royalauctions.util.Text;
 import org.bukkit.Bukkit;
@@ -35,12 +37,14 @@ public final class ConfirmAuctionGui extends CreateFlowGui {
         s.feeMultiplier(manager.service().feeMultiplier(player));
         double fee = manager.service().listingFee(currency, s.price(), s.feeMultiplier());
 
+        TaxTerms tax = manager.service().taxTerms(player, currency);
         template.applyStatic(inventory, Map.of(
                 "type", manager.t(auction ? "type.auction-plain" : "type.bin-plain"),
                 "price", manager.format(currency, s.price()),
                 "currency", manager.currencies().name(currency),
                 "duration", manager.t("time.duration", "hours", String.valueOf(s.durationHours())),
-                "fee", manager.format(currency, fee)));
+                "fee", manager.format(currency, fee),
+                "tax", tax == null ? manager.t("none") : manager.service().taxText(tax, currency)));
 
         int itemSlot = template.slotOf("item");
         if (itemSlot >= 0) {
@@ -50,6 +54,14 @@ public final class ConfirmAuctionGui extends CreateFlowGui {
             lore.add(manager.t(auction ? "starting-bid" : "price", "price", manager.format(currency, s.price())));
             lore.add(manager.t("duration", "hours", String.valueOf(s.durationHours())));
             lore.add(manager.t("listing-fee", "fee", manager.format(currency, fee)));
+            if (tax != null) {
+                lore.add(manager.t("sale-tax", "tax", manager.service().taxText(tax, currency)));
+                // an auction's final price isn't known yet
+                if (!auction) {
+                    lore.add(manager.t("sale-earnings", "amount",
+                            manager.format(currency, Math.max(0, Amounts.sum(s.price(), -tax.taxOn(s.price()))))));
+                }
+            }
             inventory.setItem(itemSlot, GuiUtil.appendLore(s.item(), lore));
         }
     }

@@ -70,6 +70,14 @@ public interface AuctionHouse {
         return fee(currency, price);
     }
 
+    /**
+     * The sale tax {@code seller} would pay if a listing made now sold at {@code price}, 0 when tax is off. It is
+     * taken from the payout, not charged. Call on the main thread.
+     */
+    default double saleTax(Player seller, String currency, double price) {
+        return 0;
+    }
+
     /** Active listings the player may hold, negative when unlimited. */
     int listingLimit(Player seller);
 

@@ -54,6 +54,8 @@ sell:
   # Shown for an item tagged by untradeable-pdc-keys in config.yml, e.g. a RoyalJoin hotbar item.
   untradeable: "{prefix}&cThat item belongs to a server menu and cannot be sold on the Auction House."
   success: "{prefix}&aListed &f{item} &afor &f{price}&a. &7(fee: {fee})"
+  # Sent after success when listings.tax is on. {tax} is gui.tax-rate or gui.tax-rate-minimum.
+  tax-notice: "{prefix}&7When it sells, a tax of &f{tax} &7is taken from the price."
 
 buy:
   cannot-afford: "{prefix}&cYou can't afford &f{price}&c."
@@ -239,6 +241,11 @@ gui:
   ends-in: "&7Ends in: &f{time}"
   duration: "&7Duration: &f{hours}h"
   listing-fee: "&7Listing fee: &c{fee}"
+  # Confirm screen, only when listings.tax is on. The last line only for a buy-now listing.
+  sale-tax: "&7Sale tax: &c{tax}"
+  sale-earnings: "&7You receive: &a{amount}"
+  tax-rate: "{percent}%"
+  tax-rate-minimum: "{percent}% (at least {minimum})"
   # Create screen, currency button: several currencies to pick from, or only one.
   currency-toggle: "&7Click to switch currency"
   currency-only: "&8The only currency you can list in"

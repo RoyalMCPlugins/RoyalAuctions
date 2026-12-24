@@ -242,7 +242,6 @@ public final class AuctionService {
             } catch (Exception e) { sync(() -> { failure(buyer, e); if (Players.isCurrent(buyer)) onDone.run(); }); }
         });
     }
-    /** Main thread, once the sale is committed. */
     /** A purchase applied outside its own callback (recovery, a resolution from the console) concludes its sale. */
     private void concluded(AuctionTransactions.Operation o) throws SQLException {
         if (o.kind() != AuctionTransactions.Kind.BUY) return;
@@ -269,7 +268,16 @@ public final class AuctionService {
             ItemStack item = null;
             try { item = l.item(); } catch (Throwable unreadable) { /* reported without its worth */ }
             econGuard.purchased(buyer, buyerName, l.sellerId(), l.sellerName(), price, item, l.displayName());
+            // the tax took the whole price, so no payout follows to report the sale and the tax
+            if (tax > 0 && tax >= price) reportIncome(l.sellerId(), l.sellerName(), l.isAuction(), price, tax, buyer, buyerName, l.displayName(), item);
         }
+    }
+    // The whole price as income from the buyer and the tax as its own payment to the server; a net amount
+    // would leave the tax looking like money still on its way between the two players.
+    private void reportIncome(UUID seller, String name, boolean auction, double price, double tax,
+                              UUID buyer, String buyerName, String itemName, ItemStack item) {
+        econGuard.saleIncome(seller, name, auction ? "auction-sale" : "sale", price, buyer, buyerName, itemName, item);
+        if (tax > 0) econGuard.report(seller, name, "sale-tax", tax, false, null, null, itemName);
     }
     private static UUID settlementId(UUID listing) {
         return UUID.nameUUIDFromBytes(("settlement/" + listing).getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -325,6 +333,14 @@ public final class AuctionService {
     public double saleTax(Player seller, String currency, double price) {
         TaxTerms terms = taxTerms(seller, currency);
         return terms == null ? 0 : terms.taxOn(price);
+    }
+
+    /** The terms in words for a message or lore line, e.g. "2% (at least $5.00)". Main thread. */
+    public String taxText(TaxTerms terms, String currency) {
+        String percent = percent(terms.rate() * terms.multiplier());
+        double least = terms.leastTax();
+        return least > 0 ? messages.text("gui.tax-rate-minimum", "percent", percent, "minimum", format(currency, least))
+                : messages.text("gui.tax-rate", "percent", percent);
     }
 
     /** Where the RoyalMayors fee multiplier comes from; without a call every fee is the plain one. */
@@ -393,7 +409,7 @@ public final class AuctionService {
                     result(seller, id, outcome);
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         messages.send(seller, "sell.success", itemName, "price", format(currency, price), "fee", format(currency, fee));
-                        if (tax != null) messages.send(seller, "sell.tax-notice", "percent", percent(tax.rate() * tax.multiplier()));
+                        if (tax != null) messages.send(seller, "sell.tax-notice", "tax", taxText(tax, currency));
                         // the fee leaves the seller's account, so EconGuard's ledger hears of it
                         if (money(currency) && fee > 0) econGuard.report(seller.getUniqueId(), seller.getName(), "listing-fee",
                                 fee, false, null, null, listing.displayName());
@@ -732,8 +748,8 @@ public final class AuctionService {
                     try {
                         if (context.itemData() != null) sold = ItemSerialization.deserialize(ItemSerialization.fromBase64(context.itemData()));
                     } catch (Throwable unreadable) { /* reported without its worth */ }
-                    econGuard.saleIncome(o.player(), o.playerName(), context.auction() ? "auction-sale" : "sale",
-                            o.amount(), counterparty, counterpartyName, context.itemName(), sold);
+                    reportIncome(o.player(), o.playerName(), context.auction(), Amounts.sum(o.amount(), context.tax()), context.tax(),
+                            counterparty, counterpartyName, context.itemName(), sold);
                 }
             }
             then.accept(outcome);

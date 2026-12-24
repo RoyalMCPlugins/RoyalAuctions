@@ -1,6 +1,7 @@
 package com.mystipixel.royalauctions.data;
 
 import com.mystipixel.royalauctions.api.AuctionCurrency;
+import com.mystipixel.royalauctions.currency.Amounts;
 import com.mystipixel.royalcommon.storage.Dialect;
 import com.mystipixel.royalcommon.storage.TxRunner;
 
@@ -23,8 +24,8 @@ public final class AuctionTransactions {
                             UUID player, String playerName, double amount, long expiry,
                             long created, long updated, String worker, String note, String currency) { }
     public record Reservation(Operation operation, Listing listing, CollectionItem item) { }
-    // itemData: the sold item, Base64, decoded only for a receipt
-    public record PaymentContext(UUID buyer, String itemName, String itemData, boolean auction) { }
+    // itemData: the sold item, Base64, decoded only for a receipt. tax: already taken from the payout
+    public record PaymentContext(UUID buyer, String itemName, String itemData, boolean auction, double tax) { }
     public static final class Rejected extends SQLException {
         /** Key under {@code exchange.reasons.} in messages.yml; values fill its placeholders. */
         public final String key;
@@ -128,10 +129,10 @@ public final class AuctionTransactions {
     }
     public PaymentContext paymentContext(UUID listingId) throws SQLException {
         try (Connection c = source.getConnection(); PreparedStatement ps = statement(c,
-                "SELECT buyer_id,display_name,item_data,type FROM ra_listings WHERE id=?", listingId); ResultSet rs = ps.executeQuery()) {
+                "SELECT buyer_id,display_name,item_data,type,tax_paid FROM ra_listings WHERE id=?", listingId); ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) throw new Rejected("payment-listing-gone");
             return new PaymentContext(uuid(rs.getString("buyer_id")), rs.getString("display_name"),
-                    rs.getString("item_data"), "AUCTION".equals(rs.getString("type")));
+                    rs.getString("item_data"), "AUCTION".equals(rs.getString("type")), rs.getDouble("tax_paid"));
         }
     }
     private static Operation get(Connection c, UUID id) throws SQLException {
@@ -358,7 +359,7 @@ public final class AuctionTransactions {
         addItem(c, key("settlement/" + l.id()), buyer, l.itemData(), CollectionItem.Reason.PURCHASE, System.currentTimeMillis());
         boolean held = announceHeldSales.getAsBoolean();
         // the seller is paid the price less the tax; the tax leaves the economy
-        double earned = Math.max(0, price - tax);
+        double earned = Math.max(0, Amounts.sum(price, -tax));
         payout(c, key("sale/" + l.id()), l, l.sellerId(), l.sellerName(), earned, OfflineEvent.SOLD, held ? ANNOUNCED : 0);
         if (held && earned > 0) event(c, l.sellerId(), OfflineEvent.SOLD_WAITING, l.displayName(), earned, l.currency());
         if (l.isAuction()) event(c, buyer, "WON", l.displayName(), price, l.currency());

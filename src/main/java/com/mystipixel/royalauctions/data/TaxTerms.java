@@ -18,4 +18,9 @@ public record TaxTerms(double rate, double minimum, double multiplier, int scale
         double tax = Amounts.share(price, rate, minimum, multiplier, OptionalInt.of(scale));
         return Math.min(price, Math.max(0, tax));
     }
+
+    /** The least a sale is taxed, 0 without a minimum. */
+    public double leastTax() {
+        return minimum > 0 ? Amounts.share(0, rate, minimum, multiplier, OptionalInt.of(scale)) : 0;
+    }
 }

@@ -9,7 +9,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Optional RoyalMayors integration: a sitting mayor's perks can lower a player's listing fee. Reached by
+ * Optional RoyalMayors integration: a sitting mayor's perks can lower a player's listing fee and sale tax. Reached by
  * reflection against its static {@code RoyalModifiers} class so there's no build-time dependency. Every
  * call answers 1.0 (no change) when RoyalMayors is absent, disabled or broken. Main thread only.
  */
@@ -17,6 +17,7 @@ public final class RoyalMayorsBridge {
 
     public static final String PLUGIN = "RoyalMayors";
     public static final String FEE_KEY = "auction_fee";
+    public static final String TAX_KEY = "auction_tax";
     private static final String API = "com.mystipixel.royalmayors.api.RoyalModifiers";
 
     private final Logger logger;
@@ -56,7 +57,7 @@ public final class RoyalMayorsBridge {
             if (!warned) {
                 warned = true;
                 logger.log(Level.WARNING, "Could not read RoyalMayors modifiers; mayor perks won't change listing"
-                        + " fees.", t);
+                        + " fees or the sale tax.", t);
             }
             return 1.0;
         }
