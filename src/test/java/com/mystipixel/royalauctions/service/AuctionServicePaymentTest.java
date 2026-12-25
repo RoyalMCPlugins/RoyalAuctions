@@ -170,6 +170,33 @@ class AuctionServicePaymentTest {
         var info = mock(org.bukkit.permissions.PermissionAttachmentInfo.class);
         when(info.getPermission()).thenReturn(name); when(info.getValue()).thenReturn(value); return info;
     }
+    @Test void aPaymentTheyCannotAffordSaysSo() throws Exception {
+        bukkit.when(() -> Bukkit.getPlayer(buyerId)).thenReturn(buyer);
+        Listing auction = seed(ListingType.AUCTION), bin = seed(ListingType.BIN);
+        when(vault.withdraw(any(), anyDouble())).thenReturn(false); when(vault.balance(buyer)).thenReturn(49d);
+        service.placeBid(buyer, auction, 60, () -> {}); service.purchase(buyer, bin, () -> {});
+        verify(messages).send(eq(buyer), eq("bid.cannot-afford"), eq("amount"), any());
+        verify(messages).send(eq(buyer), eq("buy.cannot-afford"), eq("price"), any());
+        verify(messages, never()).send(buyer, "exchange.declined", new String[0]);
+        when(vault.balance(buyer)).thenReturn(500d); // declined for another reason
+        service.purchase(buyer, bin, () -> {});
+        verify(messages).send(buyer, "exchange.declined", new String[0]);
+    }
+    @Test void aLevelRaisesTheListingLimitButNeverLowersAPermission() {
+        when(config.maxPerPlayer()).thenReturn(7);
+        when(config.maxAtLevel(10)).thenReturn(OptionalInt.of(9)); when(config.maxAtLevel(50)).thenReturn(OptionalInt.of(-1));
+        assertEquals(7, service.listingLimit(seller));
+        service.levels(player -> 10);
+        assertEquals(9, service.listingLimit(seller));
+        Set<org.bukkit.permissions.PermissionAttachmentInfo> twenty = Set.of(permission("royalauctions.limit.20", true));
+        when(seller.getEffectivePermissions()).thenReturn(twenty);
+        assertEquals(20, service.listingLimit(seller));
+        Set<org.bukkit.permissions.PermissionAttachmentInfo> eight = Set.of(permission("royalauctions.limit.8", true));
+        when(seller.getEffectivePermissions()).thenReturn(eight);
+        assertEquals(9, service.listingLimit(seller));
+        service.levels(player -> 50);
+        assertEquals(-1, service.listingLimit(seller));
+    }
     @Test void listingLimitFollowsPermissionsThenConfig() {
         when(config.maxPerPlayer()).thenReturn(7);
         assertEquals(7, service.listingLimit(seller));

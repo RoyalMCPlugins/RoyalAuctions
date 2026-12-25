@@ -12,6 +12,7 @@ import com.mystipixel.royalauctions.gui.TextInput;
 import com.mystipixel.royalauctions.gui.menu.MenuManager;
 import com.mystipixel.royalauctions.hooks.AuctionPlaceholderExpansion;
 import com.mystipixel.royalauctions.hooks.EcoHook;
+import com.mystipixel.royalauctions.hooks.LevelsHook;
 import com.mystipixel.royalauctions.hooks.LibreforgeTriggers;
 import com.mystipixel.royalauctions.hooks.VaultHook;
 import com.mystipixel.royalauctions.message.MessageManager;
@@ -200,6 +201,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
                     + (config.taxEnabled() ? ", and the sale tax, within " + config.taxMayorMin() + " to "
                     + config.taxMayorMax() : "") + ".");
         }
+        service.levels(new LevelsHook(getLogger())::level);
         SkyblockSave skyblockSave = new SkyblockSave(getLogger());
         service.saver(player -> {
             // a running RoyalSkyblock too old to confirm a save answers false after starting one

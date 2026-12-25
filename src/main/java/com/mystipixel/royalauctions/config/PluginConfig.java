@@ -14,9 +14,16 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.NavigableMap;
+import java.util.OptionalInt;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 
 public final class PluginConfig {
@@ -32,6 +39,7 @@ public final class PluginConfig {
     private final JavaPlugin plugin;
 
     private int maxPerPlayer;
+    private NavigableMap<Integer, Integer> maxPerLevel = Collections.emptyNavigableMap();
     private List<String> sellableCategories;
     private java.util.Set<String> bannedItems = java.util.Set.of();
     private double minPrice;
@@ -76,6 +84,8 @@ public final class PluginConfig {
 
         ConfigurationSection listings = section(c, "listings");
         this.maxPerPlayer = listings.getInt("max-per-player", 7);
+        this.maxPerLevel = maxPerLevel(listings.getConfigurationSection("max-per-level"),
+                problem -> plugin.getLogger().warning("Config warning: " + problem));
         // Which categories may be listed at all. Empty = no restriction, which is the shipped
         // default: a fresh install should not silently refuse half the items in the game.
         this.sellableCategories = listings.getStringList("sellable-categories").stream()
@@ -344,6 +354,39 @@ public final class PluginConfig {
 
     public int maxPerPlayer() {
         return maxPerPlayer;
+    }
+
+    /** RoyalLevels level to the listings allowed from that level on. */
+    public NavigableMap<Integer, Integer> maxPerLevel() {
+        return maxPerLevel;
+    }
+
+    /** The listings {@code max-per-level} allows at this level, or empty when no level in it is reached. */
+    public OptionalInt maxAtLevel(int level) {
+        return maxAtLevel(maxPerLevel, level);
+    }
+
+    static OptionalInt maxAtLevel(NavigableMap<Integer, Integer> limits, int level) {
+        Map.Entry<Integer, Integer> reached = limits.floorEntry(level);
+        return reached == null ? OptionalInt.empty() : OptionalInt.of(reached.getValue());
+    }
+
+    static NavigableMap<Integer, Integer> maxPerLevel(ConfigurationSection section, Consumer<String> warn) {
+        NavigableMap<Integer, Integer> limits = new TreeMap<>();
+        for (String key : section == null ? Set.<String>of() : section.getKeys(false)) {
+            try {
+                int level = Integer.parseInt(key.trim());
+                if (level >= 0 && section.isInt(key)) {
+                    limits.put(level, section.getInt(key));
+                    continue;
+                }
+            } catch (NumberFormatException ignored) {
+                // said below
+            }
+            warn.accept("listings.max-per-level has \"" + key + ": " + section.get(key)
+                    + "\"; expected a level and a number of listings, such as 10: 9. The line is ignored.");
+        }
+        return limits;
     }
 
     public double feePercent() {

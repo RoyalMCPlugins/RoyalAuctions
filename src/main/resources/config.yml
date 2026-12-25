@@ -51,6 +51,12 @@ listings:
   # The permission royalauctions.limit.<n> overrides this (the highest one a
   # player has wins), and royalauctions.limit.unlimited removes the cap.
   max-per-player: 7
+  # With RoyalLevels: listings by level. The highest level a player has reached replaces max-per-player.
+  # With a royalauctions.limit.<n> permission as well, the larger number counts. -1 = unlimited.
+  # Remove the # below for 9 listings from level 10 on, and 12 from level 25 on.
+  max-per-level:
+    # 10: 9
+    # 25: 12
   # Lowest listing price, in the listing's currency.
   min-price: 1.0
 
