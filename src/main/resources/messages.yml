@@ -69,6 +69,8 @@ buy:
 
 cancel:
   success: "{prefix}&aListing cancelled — the item is in your &f/ah collect&a."
+  # The listing was made on another RoyalSkyblock profile of the player's.
+  other-profile: "{prefix}&aListing cancelled — the item is in the &f/ah collect &aof the profile that listed it."
   not-yours: "{prefix}&cThat isn't your listing."
   gone: "{prefix}&cThat listing is no longer active."
   has-bids: "{prefix}&cYou can't cancel an auction that already has bids."
@@ -90,13 +92,16 @@ collection:
   # example an item that was being listed when the player left. Not sent when the "away" summary
   # below already points at /ah collect. Placeholders: {items} (number of items), {earnings} (money).
   waiting: "{prefix}&eYou have unclaimed items or earnings. Claim them with &f/ah collect&e."
+  # On /ah collect, one line for each other RoyalSkyblock profile of the player's where something waits.
+  # Placeholders: {profile}, {items} (number of items), {earnings} (money).
+  other-profile: "{prefix}&7On your profile &f{profile}&7: &f{items} &7item(s) and &f{earnings}&7. Switch to it to collect them."
 
 expiry:
   expired-notify: "{prefix}&e{count} &7of your listings expired and were returned to &f/ah collect&7."
 
 search:
   # Help line for /ah search in /ah help.
-  help: "&e/ah search <query> &7- search by name or enchantment"
+  help: "&e/ah search <query> &7- search by name or enchantment, also seller:Name min:1m max:5m"
   prompt: "{prefix}&eType your search in chat, or type &fcancel&e to go back."
   cancelled: "{prefix}&7Search cancelled."
 
@@ -115,6 +120,10 @@ bid:
   too-low: "{prefix}&cYour bid must be at least &f{min}&c."
   cannot-afford: "{prefix}&cYou can't afford a bid of &f{amount}&c."
   placed: "{prefix}&aBid of &f{amount} &aplaced on &f{item}&a."
+  # The leader raised their own bid and paid only the difference, {paid}.
+  raised: "{prefix}&aYour bid on &f{item} &ais now &f{amount}&a. You paid &f{paid}&a more."
+  # With confirmations.bid off: a click just after someone else's bid, which would have paid the new minimum.
+  minimum-changed: "{prefix}&eThe minimum bid just went up to &f{amount}&e. Click again to bid it."
   # Shown when a bid lands inside the anti-snipe window and pushes the end time back out.
   extended: "{prefix}&eAnti-snipe: the auction now ends in &f{seconds}s&e."
 
@@ -131,6 +140,8 @@ away:
   # With listings.manual-earnings-collection on: the money waits in the collection.
   sold-waiting: "{prefix} &a✔ Sold &f{item}&a for &f{amount}&a — collect your earnings in &e/ah collect&a."
   outbid: "{prefix} &c⇧ Outbid on &f{item}&c — your &f{amount}&c was refunded."
+  # On a RoyalSkyblock server: the refund is paid while the player is on the profile that bid.
+  outbid-waiting: "{prefix} &c⇧ Outbid on &f{item}&c — your &f{amount}&c goes back to the profile that bid it."
   won: "{prefix} &6★ Won &f{item}&6 for &f{amount}&6 — claim it with &e/ah collect&6."
   # Staff took an auction or listing down (/ah admin remove).
   refunded: "{prefix} &eThe auction for &f{item} &ewas taken down. Your bid of &f{amount} &ewas refunded."
@@ -169,9 +180,12 @@ exchange:
     already-pending: "An operation is already pending for this item or auction."
     listing-gone: "This listing no longer exists."
     collection-gone: "This collection item is no longer available."
+    other-profile: "This belongs to another of your profiles. Switch to it first."
     invalid-amount: "Invalid money amount."
     bid-closed: "This auction is no longer accepting your bid."
     bid-too-low: "The bid must meet the current minimum: {minimum}"
+    # The leader was raising their own bid when someone else outbid them: they would now pay the whole bid.
+    outbid-meanwhile: "Someone just outbid you. Look at the auction again before you bid."
     price-changed: "This purchase is no longer available at that price."
     ended: "This listing has ended."
     invalid-duration: "Invalid listing duration."
@@ -196,6 +210,7 @@ admin:
     - "&e/ah admin ban [item] &7- stop an item (default: the held one) from being listed"
     - "&e/ah admin unban <item> &7- allow it again"
     - "&e/ah admin bans &7- show banned items"
+    - "&e/ah admin unbind <player> confirm &7- let them collect items and money of all their profiles on any profile"
   view-header: "{prefix}&f{player}&e: {count} active listing(s), {items} item(s) in the collection. Page {page}/{pages}"
   # {ends} is UTC. Clicking the line fills in the remove command.
   view-entry: "&7- &f{item} &a{price} &7{type}, {bids} bid(s), ends {ends} &8{id}"
@@ -212,6 +227,8 @@ admin:
   not-banned: "{prefix}&e{item} is not banned."
   banned-in-config: "{prefix}&e{item} is banned in config.yml (listings.banned-items); remove it there."
   bans: "{prefix}&eBanned items: &f{items}"
+  unbind-confirm: "{prefix}&eTheir auction items and money, also those of a deleted profile, could then be collected on any profile. Repeat the command with &fconfirm&e."
+  unbound: "{prefix}&aReleased {count} item(s), payment(s) and listing(s) of &f{player}&a: they can collect them on any profile now."
   bans-none: "{prefix}&7No items are banned."
   # {reason} is one of exchange.reasons, or a database error.
   failed: "{prefix}&cThat didn't work: {reason}"
@@ -282,6 +299,19 @@ gui:
   no-leader: "-"
   bids: "&7Bids: &f{bids}"
   no-bids: "&7No bids yet"
+  # The last bids of an auction (bidding.history-lines in config.yml). {time} is how long ago.
+  bid-history: "&7Last bids:"
+  bid-history-line: "&8- &f{bidder} &a{price} &8{time} ago"
+  # Bid screens of a player who already leads the auction.
+  raise-hint: "&7You lead. A higher bid only costs you the difference."
+  raise-pay: "&7You pay now: &a{price}"
+  # What the item goes for (listings.price-hints in config.yml). {time} is how long ago.
+  lowest-price: "&7Lowest Buy It Now: &a{price}"
+  lowest-price-none: "&7Lowest Buy It Now: &8none up"
+  last-sold: "&7Last sold: &a{price} &8{time} ago"
+  last-sold-none: "&7Last sold: &8never"
+  # {price} above for a stack: other stack sizes are converted to this one.
+  price-for: "{price} &7for {amount}"
   ends-in: "&7Ends in: &f{time}"
   duration: "&7Duration: &f{hours}h"
   listing-fee: "&7Listing fee: &c{fee}"
@@ -298,6 +328,13 @@ gui:
   # Between per-currency totals, e.g. unclaimed earnings "$5.00, 120 tokens".
   amount-separator: ", "
   top-bidder-badge: "&a&lTOP BIDDER"
+  # An auction the player won while View Bids was open.
+  won-badge: "&6&lWON"
+  # Manage Auctions and View Bids: listed or bid on from another RoyalSkyblock profile of the player's.
+  other-profile: "&8From another of your profiles: item and money go there"
+  # The bid screen, when that other profile leads the auction.
+  other-profile-leads: "&7Your other profile leads. It gets its bid back if you bid from this one."
+  won: "&6You won! Claim it in &f/ah collect"
   outbid-badge: "&c&lOUTBID"
   winning: "&7You're winning this one."
   click-bid-again: "&eClick to bid again"
@@ -306,6 +343,8 @@ gui:
   click-bid-browse: "&eClick to bid!"
   click-purchase: "&eClick to purchase!"
   own-listing: "&7This is your own listing."
+  # Last line of a listing that was sold or ended while the menu was open.
+  listing-ended: "&cNo longer available"
   own-listing-browse: "&cThis is your own listing"
   click-view: "&7Click to view"
   currently-viewing: "&aCurrently viewing"
@@ -348,7 +387,7 @@ gui:
   # (The key is still "sign" so existing translations keep working.)
   sign:
     search-1: "Search by name or enchantment"
-    search-2: "e.g. sharpness V, blank = show all"
+    search-2: "e.g. sharpness V seller:Name max:5m, blank = show all"
     price-1: "Enter a price"
     price-2: "in numbers"
     bid-1: "Enter your bid"

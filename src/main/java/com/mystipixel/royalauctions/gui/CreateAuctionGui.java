@@ -1,6 +1,7 @@
 package com.mystipixel.royalauctions.gui;
 
 import com.mystipixel.royalauctions.config.PluginConfig;
+import com.mystipixel.royalauctions.data.ItemPrices;
 import com.mystipixel.royalauctions.data.ListingType;
 import com.mystipixel.royalauctions.gui.menu.MenuAction;
 import com.mystipixel.royalauctions.gui.menu.MenuTemplate;
@@ -10,6 +11,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.ItemStack;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -17,6 +19,9 @@ import java.util.Map;
 public final class CreateAuctionGui extends CreateFlowGui {
 
     private final MenuTemplate template;
+    // what the item goes for, and the currency that was asked for
+    private ItemPrices prices;
+    private String pricesIn;
 
     public CreateAuctionGui(GuiManager manager, Player player) {
         super(manager, player);
@@ -43,10 +48,30 @@ public final class CreateAuctionGui extends CreateFlowGui {
 
         int itemSlot = template.slotOf("item");
         if (itemSlot >= 0 && s != null && s.hasItem()) {
-            ItemStack shown = GuiUtil.appendLore(s.item(),
-                    List.of("", manager.t("click-remove-item")));
-            inventory.setItem(itemSlot, MenuTemplate.tag(shown, MenuAction.REMOVE_ITEM));
+            List<String> lore = new ArrayList<>(List.of(""));
+            List<String> hints = manager.priceLines(prices, s.item().getAmount(), currency);
+            if (!hints.isEmpty()) {
+                lore.addAll(hints);
+                lore.add("");
+            }
+            lore.add(manager.t("click-remove-item"));
+            inventory.setItem(itemSlot, MenuTemplate.tag(GuiUtil.appendLore(s.item(), lore), MenuAction.REMOVE_ITEM));
+            loadPrices(s.item(), currency);
         }
+    }
+
+    private void loadPrices(ItemStack item, String currency) {
+        if (currency.equals(pricesIn)) {
+            return;
+        }
+        pricesIn = currency;
+        manager.loadPrices(item, currency, found -> {
+            if (!currency.equals(pricesIn)) {
+                return; // switched to another currency meanwhile
+            }
+            prices = found;
+            render();
+        });
     }
 
     private String durationLabel(int hours) {
@@ -96,6 +121,9 @@ public final class CreateAuctionGui extends CreateFlowGui {
             }
             case TOGGLE_CURRENCY -> {
                 manager.toggleCurrency(player);
+                if (!s.currency().equals(pricesIn)) {
+                    prices = null;
+                }
                 render();
             }
             case CONTINUE -> {

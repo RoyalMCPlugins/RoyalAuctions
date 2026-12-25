@@ -1,5 +1,8 @@
 package com.mystipixel.royalauctions.data;
 
+import com.mystipixel.royalcommon.storage.DuplicateServerCheck;
+import com.mystipixel.royalcommon.storage.DatabaseSettings;
+import com.mystipixel.royalcommon.storage.Database;
 import com.mystipixel.royalcommon.storage.Dialect;
 import com.mystipixel.royalcommon.storage.Lease;
 import com.mystipixel.royalcommon.storage.SchemaVersion;
@@ -17,10 +20,13 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Level;
@@ -36,8 +42,9 @@ public final class AuctionDatabase {
         SQLITE, MYSQL
     }
 
-    static final int SCHEMA_VERSION = 6;
+    static final int SCHEMA_VERSION = 8;
     private static final int CHUNK = 500;
+    private static final int LOCK_WAIT_SECONDS = 10;
     // A server that has not heartbeat for this long is gone; its row only mattered for /ah recovery.
     private static final long WORKER_RETENTION_MILLIS = 7L * 24 * 60 * 60 * 1000;
 
@@ -46,7 +53,7 @@ public final class AuctionDatabase {
     private final Logger logger;
 
     private Type type;
-    private HikariDataSource dataSource;
+    HikariDataSource dataSource;
     private TxRunner runner;
     private AuctionTransactions transactions;
 
@@ -72,13 +79,15 @@ public final class AuctionDatabase {
             String host = my.getString("host", "localhost");
             int port = my.getInt("port", 3306);
             String database = my.getString("database", "royalauctions");
-            String props = my.getString("properties", "useSSL=false");
+            String props = my.getString("properties", DatabaseSettings.DEFAULT_MYSQL_PROPERTIES);
             registerDriver("com.mysql.cj.jdbc.Driver");
             hikari.setJdbcUrl("jdbc:mysql://" + host + ":" + port + "/" + database + "?" + props);
             hikari.setDriverClassName("com.mysql.cj.jdbc.Driver");
             hikari.setUsername(my.getString("username", "root"));
             hikari.setPassword(my.getString("password", ""));
             hikari.setMaximumPoolSize(Math.max(1, my.getInt("pool-size", 10)));
+            // a server that hangs in the middle of a save must not hold up this one for InnoDB's 50 seconds
+            hikari.setConnectionInitSql(Database.lockWaitSql(LOCK_WAIT_SECONDS));
         } else {
             if (!dataFolder.exists() && !dataFolder.mkdirs()) {
                 logger.warning("Could not create plugin data folder: " + dataFolder);
@@ -101,6 +110,7 @@ public final class AuctionDatabase {
             }
             runner = new TxRunner(dataSource);
             transactions = new AuctionTransactions(runner);
+            if (type == Type.MYSQL) duplicateServerCheck("").createTable();
             migrate();
             transactions.init();
         } catch (SQLException | RuntimeException e) {
@@ -173,6 +183,28 @@ public final class AuctionDatabase {
                             + "banned_by VARCHAR(64) NOT NULL, created_at BIGINT NOT NULL)");
                 }
             }
+            if (from < 7) {
+                try (Statement st = c.createStatement()) {
+                    // What the leader of an auction paid to raise their own bid; NULL = the bid was paid in full,
+                    // as every earlier one was, so the bid before it is refunded.
+                    addColumn(st, "ra_operations", "raise_paid", "DOUBLE PRECISION");
+                    // Which listings sell the same item (PriceKey) and how many of it. NULL = not indexed yet,
+                    // '' = an item that has no comparable price.
+                    addColumn(st, "ra_listings", "price_key", "VARCHAR(190)");
+                    addColumn(st, "ra_listings", "quantity", "INT");
+                    createIndex(st, "idx_ra_listings_price_key", "ra_listings(price_key, status, currency, sold_at)");
+                }
+            }
+            if (from < 8) {
+                try (Statement st = c.createStatement()) {
+                    // The RoyalSkyblock profile that listed, bid, bought or is owed. NULL = the player on any profile:
+                    // every row from before this, and every one made on a server without profiles.
+                    addColumn(st, "ra_listings", "seller_profile", "CHAR(36)");
+                    addColumn(st, "ra_listings", "bidder_profile", "CHAR(36)");
+                    addColumn(st, "ra_collection", "profile_id", "CHAR(36)");
+                    addColumn(st, "ra_operations", "profile_id", "CHAR(36)");
+                }
+            }
         });
         if (before < SCHEMA_VERSION) {
             logger.info("Database schema migrated from version " + before + " to " + SCHEMA_VERSION + ".");
@@ -183,6 +215,11 @@ public final class AuctionDatabase {
     /** A lease on this database, for the jobs only one server should run (expiry and pruning). */
     public Lease lease(String serverId) {
         return new Lease(runner, "ra", serverId);
+    }
+
+    /** Reports another running server that uses the same server id, as a copied server folder does. */
+    public DuplicateServerCheck duplicateServerCheck(String serverId) {
+        return new DuplicateServerCheck(runner, "ra", serverId, logger);
     }
 
     private void registerDriver(String driverClass) {
@@ -335,8 +372,8 @@ public final class AuctionDatabase {
     static void insertListing(Connection c, Listing l, ListingStatus status) throws SQLException {
         String sql = "INSERT INTO ra_listings "
                 + "(id,seller_id,seller_name,item_data,display_name,category,tier,type,price,"
-                + "current_bid,top_bidder_id,top_bidder_name,bid_count,created_at,expires_at,status,enchantments,currency,sort_price) "
-                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+                + "current_bid,top_bidder_id,top_bidder_name,bid_count,created_at,expires_at,status,enchantments,currency,sort_price,price_key,quantity,seller_profile,bidder_profile) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
         try (PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, l.id().toString());
             ps.setString(2, l.sellerId().toString());
@@ -357,6 +394,10 @@ public final class AuctionDatabase {
             ps.setString(17, l.enchantmentIndex());
             ps.setString(18, l.currency());
             ps.setDouble(19, l.hasBids() ? Math.max(l.price(), l.currentBid()) : l.price());
+            ps.setString(20, l.priceKey());
+            ps.setObject(21, l.priceKey() == null ? null : l.quantity());
+            ps.setString(22, l.sellerProfile() == null ? null : l.sellerProfile().toString());
+            ps.setString(23, l.bidderProfile() == null ? null : l.bidderProfile().toString());
             ps.executeUpdate();
         }
     }
@@ -486,6 +527,19 @@ public final class AuctionDatabase {
             where.append(" AND type = ?");
             params.add(query.type().name());
         }
+        if (query.seller() != null) {
+            where.append(" AND LOWER(seller_name) = ?");
+            params.add(query.seller().toLowerCase(Locale.ROOT));
+        }
+        // the price shown: an auction's current bid once it has one
+        if (query.minPrice() != null) {
+            where.append(" AND COALESCE(sort_price, price) >= ?");
+            params.add(query.minPrice());
+        }
+        if (query.maxPrice() != null) {
+            where.append(" AND COALESCE(sort_price, price) <= ?");
+            params.add(query.maxPrice());
+        }
         if (query.search() != null) {
             where.append(" AND (LOWER(display_name) LIKE ? ESCAPE '!'");
             params.add("%" + escapeLike(query.search().toLowerCase(Locale.ROOT)) + "%");
@@ -586,6 +640,136 @@ public final class AuctionDatabase {
                 rs.next();
                 return new HubCounts(rs.getInt(1), rs.getInt(2), rs.getInt(3));
             }
+        }
+    }
+
+    /** The bid state of these listings as stored now; ids no longer stored are left out. */
+    public Map<UUID, BidState> bidStates(Collection<UUID> listings) throws SQLException {
+        Map<UUID, BidState> out = new HashMap<>();
+        List<UUID> all = List.copyOf(listings);
+        try (Connection c = dataSource.getConnection()) {
+            for (int from = 0; from < all.size(); from += CHUNK) {
+                List<UUID> chunk = all.subList(from, Math.min(all.size(), from + CHUNK));
+                String sql = "SELECT id,status,current_bid,top_bidder_id,top_bidder_name,bid_count,expires_at,bidder_profile FROM ra_listings "
+                        + "WHERE id IN (" + String.join(",", Collections.nCopies(chunk.size(), "?")) + ")";
+                try (PreparedStatement ps = c.prepareStatement(sql)) {
+                    for (int i = 0; i < chunk.size(); i++) {
+                        ps.setString(i + 1, chunk.get(i).toString());
+                    }
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            String bidder = rs.getString("top_bidder_id");
+                            out.put(UUID.fromString(rs.getString("id")), new BidState(ListingStatus.valueOf(rs.getString("status")),
+                                    rs.getDouble("current_bid"), bidder == null ? null : UUID.fromString(bidder),
+                                    rs.getString("top_bidder_name"), rs.getInt("bid_count"), rs.getLong("expires_at"), uuid(rs.getString("bidder_profile"))));
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The last {@code limit} bids of each listing, newest first; listings without bids are left out. */
+    public Map<UUID, List<PlacedBid>> recentBids(Collection<UUID> listings, int limit) throws SQLException {
+        Map<UUID, List<PlacedBid>> out = new HashMap<>();
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(
+                "SELECT bidder_id,bidder_name,amount,created_at FROM ra_bids WHERE listing_id=? ORDER BY id DESC LIMIT ?")) {
+            for (UUID listing : listings) {
+                ps.setString(1, listing.toString());
+                ps.setInt(2, limit);
+                List<PlacedBid> bids = new ArrayList<>();
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        bids.add(new PlacedBid(UUID.fromString(rs.getString(1)), rs.getString(2), rs.getDouble(3), rs.getLong(4)));
+                    }
+                }
+                if (!bids.isEmpty()) out.put(listing, List.copyOf(bids));
+            }
+        }
+        return out;
+    }
+
+    /** What one of the item with this {@link PriceKey} goes for in the currency. */
+    public ItemPrices prices(String priceKey, String currency) throws SQLException {
+        if (priceKey == null || priceKey.isEmpty()) {
+            return ItemPrices.NONE;
+        }
+        OptionalDouble lowest = OptionalDouble.empty(), last = OptionalDouble.empty();
+        long soldAt = 0;
+        try (Connection c = dataSource.getConnection()) {
+            try (PreparedStatement ps = c.prepareStatement("SELECT MIN(price/quantity) FROM ra_listings WHERE price_key=? "
+                    + "AND status='ACTIVE' AND currency=? AND type='BIN' AND quantity>0 AND expires_at>?")) {
+                ps.setString(1, priceKey);
+                ps.setString(2, currency);
+                ps.setLong(3, System.currentTimeMillis());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        double price = rs.getDouble(1);
+                        if (!rs.wasNull()) lowest = OptionalDouble.of(price);
+                    }
+                }
+            }
+            try (PreparedStatement ps = c.prepareStatement("SELECT (CASE WHEN type='AUCTION' THEN current_bid ELSE price END)/quantity,"
+                    + "sold_at FROM ra_listings WHERE price_key=? AND status='SOLD' AND currency=? AND quantity>0 "
+                    + "ORDER BY sold_at DESC LIMIT 1")) {
+                ps.setString(1, priceKey);
+                ps.setString(2, currency);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        last = OptionalDouble.of(rs.getDouble(1));
+                        soldAt = rs.getLong(2);
+                    }
+                }
+            }
+        }
+        return new ItemPrices(lowest, last, soldAt);
+    }
+
+    /** Ids of the active and sold listings with no price key yet. */
+    public List<String> listingsWithoutPriceKey() throws SQLException {
+        List<String> out = new ArrayList<>();
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(
+                "SELECT id FROM ra_listings WHERE price_key IS NULL AND status IN ('ACTIVE','SOLD')");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) out.add(rs.getString(1));
+        }
+        return out;
+    }
+
+    /** The items of these listings as stored (Base64, not decoded), by listing id. */
+    public Map<String, String> storedItems(List<String> ids) throws SQLException {
+        Map<String, String> out = new HashMap<>();
+        if (ids.isEmpty()) return out;
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(
+                "SELECT id,item_data FROM ra_listings WHERE id IN (" + String.join(",", Collections.nCopies(ids.size(), "?")) + ")")) {
+            for (int i = 0; i < ids.size(); i++) ps.setString(i + 1, ids.get(i));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) out.put(rs.getString(1), rs.getString(2));
+            }
+        }
+        return out;
+    }
+
+    /** Stores price keys by listing id in one transaction. Rows indexed meanwhile are left alone. */
+    public void savePriceKeys(Map<String, PriceKey> keys) throws SQLException {
+        if (keys.isEmpty()) {
+            return;
+        }
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            try (PreparedStatement ps = c.prepareStatement(
+                    "UPDATE ra_listings SET price_key=?,quantity=? WHERE id=? AND price_key IS NULL")) {
+                for (var entry : keys.entrySet()) {
+                    ps.setString(1, entry.getValue().key());
+                    ps.setInt(2, entry.getValue().quantity());
+                    ps.setString(3, entry.getKey());
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+                c.commit();
+            } catch (SQLException e) { c.rollback(); throw e; }
+            finally { c.setAutoCommit(true); }
         }
     }
 
@@ -909,10 +1093,15 @@ public final class AuctionDatabase {
     }
 
     public List<CollectionItem> collectionItems(UUID ownerId) throws SQLException {
+        return collectionItems(ownerId, null);
+    }
+
+    /** {@code profile}: only what the owner may have on it; null for everything. */
+    public List<CollectionItem> collectionItems(UUID ownerId, UUID profile) throws SQLException {
         List<CollectionItem> out = new ArrayList<>();
-        String sql = "SELECT * FROM ra_collection WHERE owner_id=? ORDER BY created_at ASC";
+        String sql = "SELECT * FROM ra_collection WHERE owner_id=?" + REACHED + " ORDER BY created_at ASC";
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setString(1, ownerId.toString());
+            reachedBy(ps, ownerId, profile);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     out.add(mapCollection(rs));
@@ -922,10 +1111,26 @@ public final class AuctionDatabase {
         return out;
     }
 
+    private static final String REACHED = " AND (? IS NULL OR profile_id IS NULL OR profile_id=?)";
+
+    private static void reachedBy(PreparedStatement ps, UUID owner, UUID profile) throws SQLException {
+        ps.setString(1, owner.toString());
+        ps.setString(2, profile == null ? null : profile.toString());
+        ps.setString(3, profile == null ? null : profile.toString());
+    }
+
+    private static UUID uuid(String text) {
+        return text == null ? null : UUID.fromString(text);
+    }
+
     public int countCollectionItems(UUID ownerId) throws SQLException {
+        return countCollectionItems(ownerId, null);
+    }
+
+    public int countCollectionItems(UUID ownerId, UUID profile) throws SQLException {
         try (Connection c = dataSource.getConnection();
-             PreparedStatement ps = c.prepareStatement("SELECT COUNT(*) FROM ra_collection WHERE owner_id=?")) {
-            ps.setString(1, ownerId.toString());
+             PreparedStatement ps = c.prepareStatement("SELECT COUNT(*) FROM ra_collection WHERE owner_id=?" + REACHED)) {
+            reachedBy(ps, ownerId, profile);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getInt(1) : 0;
             }
@@ -953,7 +1158,11 @@ public final class AuctionDatabase {
                 rs.getString("top_bidder_name"),
                 rs.getInt("bid_count"),
                 rs.getString("enchantments"),
-                rs.getString("currency"));
+                rs.getString("currency"),
+                rs.getString("price_key"),
+                rs.getInt("quantity"),
+                uuid(rs.getString("seller_profile")),
+                uuid(rs.getString("bidder_profile")));
     }
 
     static CollectionItem mapCollection(ResultSet rs) throws SQLException {

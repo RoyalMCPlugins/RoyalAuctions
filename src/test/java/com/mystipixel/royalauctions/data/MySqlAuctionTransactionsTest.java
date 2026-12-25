@@ -70,6 +70,19 @@ class MySqlAuctionTransactionsTest extends AuctionTransactionsTest {
             try (var c = connect(""); var s = c.createStatement()) { s.executeUpdate("DROP DATABASE IF EXISTS " + fresh); }
         }
     }
+    @Test void aSecondRunningServerWithTheSameIdIsNoticed() throws Exception {
+        var first = db.duplicateServerCheck("copied");
+        Assertions.assertTrue(first.beat());
+        Assertions.assertTrue(db.duplicateServerCheck("other").beat());
+        Assertions.assertTrue(first.beat());
+        Assertions.assertTrue(db.duplicateServerCheck("copied").beat()); // the copy only just started
+        Assertions.assertFalse(first.beat());
+    }
+    @Test void aLockedRowIsGivenUpAfterTenSeconds() throws Exception {
+        try (var c = db.dataSource.getConnection(); var s = c.createStatement(); var rs = s.executeQuery("SELECT @@innodb_lock_wait_timeout")) {
+            Assertions.assertTrue(rs.next()); Assertions.assertEquals(10, rs.getInt(1));
+        }
+    }
     @Test void columnCheckIgnoresOtherDatabasesOnTheSameServer() throws Exception {
         // Another RoyalAuctions schema that already has the tier column must not stop ours getting it.
         String other = database + "_other", upgraded = database + "_old";

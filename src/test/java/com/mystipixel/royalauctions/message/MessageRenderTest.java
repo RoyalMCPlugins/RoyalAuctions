@@ -58,7 +58,7 @@ class MessageRenderTest {
                 "&e/ah <player> &7- view a player's auctions",
                 "&e/ah sell &7- open the Create Auction menu",
                 "&e/ah sell <price> &7- list the held item at a fixed price",
-                "&e/ah search <query> &7- search by name or enchantment",
+                "&e/ah search <query> &7- search by name or enchantment, also seller:Name min:1m max:5m",
                 "&e/ah listings &7- manage your listings",
                 "&e/ah collect [all] &7- claim purchases & returns"),
                 m.lines("help", "search-help", m.text("search.help")));

@@ -114,6 +114,14 @@ public final class TextInput implements Listener {
         return pending.containsKey(player.getUniqueId());
     }
 
+    /** Call off the player's prompt, if any; the callback gets null. */
+    public void cancel(Player player) {
+        if (isWaiting(player)) {
+            host.close(player);
+            dismiss(player.getUniqueId());
+        }
+    }
+
     /** Close every open prompt without calling back. Call first thing in onDisable. */
     public void shutdown() {
         closed = true;

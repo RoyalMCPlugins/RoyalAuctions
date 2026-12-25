@@ -427,4 +427,125 @@ class CurrencyExchangeTest {
         verify(messages, never()).send(buyer, "exchange.restricted-self", new String[0]);
         verify(guard, never()).report(any(), any(), any(), anyDouble(), anyBoolean(), any(), any(), any());
     }
+
+    <E> List<E> fired(Class<E> type) {
+        var captor = ArgumentCaptor.forClass(org.bukkit.event.Event.class);
+        verify(pluginManager, atLeast(0)).callEvent(captor.capture());
+        return captor.getAllValues().stream().filter(type::isInstance).map(type::cast).toList();
+    }
+
+    @Test void raisingYourOwnBidTakesOnlyTheDifference() throws Exception {
+        Listing l = seed(ListingType.AUCTION, "money", 50);
+        service.placeBid(buyer, l, 100, () -> {});
+        Listing shown = db.getListing(l.id()).orElseThrow();
+        assertEquals(50.25, service.bidCharge(shown, buyerId, 150.25));
+        assertEquals(150.25, service.bidCharge(shown, sellerId, 150.25), "anyone else pays it all");
+        service.placeBid(buyer, shown, 150.25, () -> {});
+        verify(vault).withdraw(buyer, 100); verify(vault).withdraw(buyer, 50.25);
+        verify(vault, never()).deposit(any(), anyDouble());
+        assertTrue(db.transactions().pending(50).isEmpty());
+        verify(guard).report(buyerId, "buyer", "bid", 50.25, false, sellerId, "seller", "test item");
+        assertEquals(List.of(100d, 150.25), fired(com.mystipixel.royalauctions.api.AuctionBidEvent.class).stream().map(e -> e.amount()).toList());
+        assertEquals(List.of(100d, 50.25), fired(com.mystipixel.royalauctions.api.AuctionBidEvent.class).stream().map(e -> e.paid()).toList());
+    }
+
+    @Test void aRaiseOnAnOldScreenDoesNotChargeTheWholeBid() throws Exception {
+        Listing l = seed(ListingType.AUCTION, "tokens", 50);
+        service.placeBid(buyer, l, 100, () -> {});
+        Listing shown = db.getListing(l.id()).orElseThrow();
+        Player rival = player(UUID.randomUUID(), "rival");
+        service.placeBid(rival, shown, 110, () -> {});
+        tokens.calls.clear();
+        service.placeBid(buyer, shown, 150, () -> {});
+        assertTrue(tokens.calls.stream().noneMatch(c -> c.startsWith("withdraw " + buyerId)), tokens.calls.toString());
+        assertEquals(110, db.getListing(l.id()).orElseThrow().currentBid());
+    }
+
+    @Test void anExpiredListingIsAnnouncedOnceAndASaleCarriesItsListing() throws Exception {
+        Listing unsold = seed(ListingType.BIN, "money", 5);
+        sql("UPDATE ra_listings SET expires_at=0"); service.sweepExpired(); service.sweepExpired();
+        var expired = fired(com.mystipixel.royalauctions.api.AuctionExpiredEvent.class);
+        assertEquals(1, expired.size()); assertEquals(unsold.id(), expired.getFirst().listing().id());
+        Listing sold = seed(ListingType.BIN, "money", 5);
+        service.purchase(buyer, sold, () -> {});
+        assertEquals(sold.id(), sales().getFirst().listing().id());
+    }
+
+    // -- Profiles
+
+    // Everyone may do everything; who is on which profile is up to the test.
+    static final class OnProfile implements Profiles {
+        final Map<UUID, UUID> active = new HashMap<>();
+        @Override public boolean blocked(UUID player, com.mystipixel.royalauctions.api.AuctionPreActionEvent.Action action) { return false; }
+        @Override public UUID active(UUID player) { return active.get(player); }
+        @Override public Map<UUID, UUID> payable() { return new HashMap<>(active); }
+        @Override public boolean payable(UUID player, UUID profile) { return reaches(player, profile); }
+        @Override public CompletableFuture<Map<UUID, String>> names(UUID player) { return CompletableFuture.completedFuture(Map.of(apple, "Apple")); }
+        static final UUID apple = UUID.randomUUID(), berry = UUID.randomUUID();
+    }
+    OnProfile onProfile() {
+        var profiles = new OnProfile(); profiles.active.put(buyerId, OnProfile.apple); profiles.active.put(sellerId, OnProfile.apple);
+        service.profiles(profiles); return profiles;
+    }
+
+    @Test void moneyWaitsForTheProfileThatIsOwed() throws Exception {
+        var profiles = onProfile(); var auction = seed(ListingType.AUCTION, "tokens", 100);
+        service.placeBid(buyer, auction, 100, () -> {});
+        profiles.active.put(sellerId, OnProfile.berry);
+        Player other = player(UUID.randomUUID(), "other"); profiles.active.put(other.getUniqueId(), OnProfile.berry);
+        profiles.active.put(buyerId, OnProfile.berry);
+        service.placeBid(other, db.getListing(auction.id()).orElseThrow(), 200, () -> {});
+        service.recover(profiles.payable());
+        assertTrue(tokens.calls.stream().noneMatch(c -> c.startsWith("deposit")), tokens.calls.toString());
+        service.tellElsewhere(buyer);
+        verify(messages).send(eq(buyer), eq("collection.other-profile"), eq("profile"), eq("Apple"), eq("items"), eq("0"), eq("earnings"), any());
+        profiles.active.put(buyerId, OnProfile.apple); due();
+        service.recover(profiles.payable());
+        assertEquals("deposit " + buyerId + " 100.0", tokens.calls.getLast());
+    }
+
+    @Test void aPaymentRefusesAProfileThatIsNotOwed() throws Exception {
+        var profiles = onProfile(); var bin = seed(ListingType.BIN, "tokens", 100);
+        service.purchase(buyer, bin, () -> {});
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
+            s.executeUpdate("UPDATE ra_operations SET profile_id='" + OnProfile.berry + "',updated_at=0 WHERE state='READY'");
+        }
+        service.recover(null); // as if they changed profile after the list was read
+        assertTrue(tokens.calls.stream().noneMatch(c -> c.startsWith("deposit")));
+        assertEquals(AuctionTransactions.State.READY, db.transactions().pending(50).getFirst().state());
+    }
+
+    @Test void anotherProfileOfTheLeaderPaysTheWholeBid() throws Exception {
+        var profiles = onProfile(); var auction = seed(ListingType.AUCTION, "tokens", 100);
+        service.placeBid(buyer, auction, 100, () -> {});
+        var led = db.getListing(auction.id()).orElseThrow();
+        assertEquals(50, service.bidCharge(led, buyerId, 150));
+        profiles.active.put(buyerId, OnProfile.berry);
+        assertEquals(150, service.bidCharge(led, buyerId, 150));
+        service.placeBid(buyer, led, 150, () -> {});
+        assertEquals("withdraw " + buyerId + " 150.0", tokens.calls.getLast());
+        assertEquals(OnProfile.berry, db.getListing(auction.id()).orElseThrow().bidderProfile());
+    }
+
+    @Test void aForcedProfileChangeStopsThePurchaseBeforeTheCharge() throws Exception {
+        var profiles = onProfile(); var bin = seed(ListingType.BIN, "tokens", 100);
+        var moving = spy(profiles); service.profiles(moving);
+        when(moving.active(buyerId)).thenReturn(OnProfile.apple, OnProfile.berry);
+        service.purchase(buyer, bin, () -> {});
+        assertTrue(tokens.calls.isEmpty()); assertTrue(db.getListing(bin.id()).orElseThrow().isOpen());
+        assertTrue(db.collectionItems(buyerId).isEmpty());
+    }
+    @Test void aPayoutUnderWayHoldsAProfileChange() throws Exception {
+        var profiles = onProfile(); service.purchase(buyer, seed(ListingType.BIN, "tokens", 100), () -> {});
+        var answer = new CompletableFuture<Boolean>(); tokens.answers.add(answer);
+        service.recover(profiles.payable());
+        assertTrue(service.busy(sellerId));
+        answer.complete(true);
+        assertFalse(service.busy(sellerId));
+    }
+    void due() throws Exception {
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
+            s.executeUpdate("UPDATE ra_operations SET updated_at=0 WHERE state='READY'");
+        }
+    }
 }

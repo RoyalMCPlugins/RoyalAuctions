@@ -216,22 +216,24 @@ class RelogTest {
         assertFalse(service.busy(id));
     }
 
+    private static Map<UUID, UUID> on(UUID player) { Map<UUID, UUID> online = new HashMap<>(); online.put(player, null); return online; }
+
     @Test void moneyWaitsUntilTheSellerIsOnAProfileThatMayHaveIt() throws Exception {
         when(vault.deposit(any(), anyDouble())).thenReturn(true);
         service.purchase(held, listed(ListingType.BIN), () -> {});
-        service.recover(Set.of());
-        service.recover(Set.of(id));
+        service.recover(Map.of());
+        service.recover(on(id));
         verify(vault, never()).deposit(any(), anyDouble());
         // they changed profile between the check and the payment
         Profiles blocked = mock(Profiles.class);
         service.profiles(blocked);
-        service.recover(Set.of(sellerId));
+        service.recover(on(sellerId));
         verify(vault, never()).deposit(any(), anyDouble());
-        when(blocked.payable(sellerId)).thenReturn(true);
+        when(blocked.payable(sellerId, null)).thenReturn(true);
         try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
             s.executeUpdate("UPDATE ra_operations SET updated_at=0 WHERE state='READY'");
         }
-        service.recover(Set.of(sellerId));
+        service.recover(on(sellerId));
         verify(vault).deposit(any(), eq(50.0));
     }
 
@@ -285,6 +287,26 @@ class RelogTest {
         assertEquals(Collections.singletonList(null), done);
         assertTrue(db.collectionItems(id).isEmpty());
         assertTrue(db.transactions().pending(50).isEmpty());
+    }
+    // The save fails once the player was moved to another profile: that inventory isn't touched, staff decide.
+    private void onAnotherProfileWhenTheSaveFails() {
+        UUID apple = UUID.randomUUID(), berry = UUID.randomUUID(); UUID[] active = {apple};
+        Profiles profiles = mock(Profiles.class); service.profiles(profiles);
+        when(profiles.active(id)).thenAnswer(i -> active[0]);
+        service.saver(player -> { active[0] = berry; return java.util.concurrent.CompletableFuture.completedFuture(false); });
+    }
+    @Test void aFailedSaveNeverTakesAClaimBackFromAnotherProfile() throws Exception {
+        onAnotherProfileWhenTheSaveFails();
+        service.claimById(held, stored(id), () -> {});
+        verify(held.getInventory(), never()).removeItem(any(ItemStack[].class));
+        assertEquals(AuctionTransactions.State.APPLYING, db.transactions().pending(50).getFirst().state());
+    }
+    @Test void aFailedSaveNeverGivesACaptureBackToAnotherProfile() throws Exception {
+        onAnotherProfileWhenTheSaveFails();
+        when(held.getInventory().getItem(4)).thenReturn(item, (ItemStack) null);
+        service.capture(held, 4, item, collection -> {});
+        verify(held.getInventory(), never()).setItem(4, item);
+        assertEquals(AuctionTransactions.State.APPLYING, db.transactions().pending(50).getFirst().state());
     }
     @Test void movedMoneyAsksForAProfileSave() throws Exception {
         List<UUID> saves = new ArrayList<>(); service.balanceSaver(saves::add);

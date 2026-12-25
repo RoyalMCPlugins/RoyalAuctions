@@ -14,9 +14,16 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.NavigableMap;
+import java.util.OptionalInt;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 
 public final class PluginConfig {
@@ -32,6 +39,7 @@ public final class PluginConfig {
     private final JavaPlugin plugin;
 
     private int maxPerPlayer;
+    private NavigableMap<Integer, Integer> maxPerLevel = Collections.emptyNavigableMap();
     private List<String> sellableCategories;
     private java.util.Set<String> bannedItems = java.util.Set.of();
     private double minPrice;
@@ -46,6 +54,9 @@ public final class PluginConfig {
     private double taxMayorMax;
     private boolean instantDeliver;
     private boolean manualEarnings;
+    private boolean priceHints;
+    private int bidHistoryLines;
+    private int menuRefreshSeconds;
     // Enabled currency ids: money first, then config order.
     private final List<String> currencies = new ArrayList<>();
 
@@ -73,6 +84,12 @@ public final class PluginConfig {
 
         ConfigurationSection listings = section(c, "listings");
         this.maxPerPlayer = listings.getInt("max-per-player", 7);
+        if (listings.isSet("max-per-level") && !listings.isConfigurationSection("max-per-level")) {
+            plugin.getLogger().warning("Config warning: listings.max-per-level must have lines such as 10: 9 under it."
+                    + " It is ignored.");
+        }
+        this.maxPerLevel = maxPerLevel(listings.getConfigurationSection("max-per-level"),
+                problem -> plugin.getLogger().warning("Config warning: " + problem));
         // Which categories may be listed at all. Empty = no restriction, which is the shipped
         // default: a fresh install should not silently refuse half the items in the game.
         this.sellableCategories = listings.getStringList("sellable-categories").stream()
@@ -88,6 +105,7 @@ public final class PluginConfig {
         this.maxPrice = listings.getDouble("max-price", -1);
         this.instantDeliver = listings.getBoolean("instant-deliver-purchases", true);
         this.manualEarnings = listings.getBoolean("manual-earnings-collection", false);
+        this.priceHints = listings.getBoolean("price-hints", true);
         ConfigurationSection fee = section(listings, "fee");
         this.feePercent = fee.getDouble("percent", 0.02);
         this.feeMinimum = fee.getDouble("minimum", 5.0);
@@ -115,6 +133,9 @@ public final class PluginConfig {
         this.bidMinIncrement = bidding.getDouble("min-increment", 10.0);
         this.bidIncrementPercent = bidding.getDouble("increment-percent", 0.05);
         this.antiSnipeSeconds = Math.max(0, bidding.getLong("anti-snipe-seconds", 60));
+
+        this.bidHistoryLines = Math.clamp(bidding.getInt("history-lines", 5), 0, 20);
+        this.menuRefreshSeconds = (int) Math.ceil(Math.max(0, c.getDouble("menu-refresh-seconds", 1)));
 
         this.defaultSort = SortOrder.fromString(c.getString("default-sort"), SortOrder.NEWEST);
         // expiry-sweep-seconds replaced expiry-sweep-minutes; a config that only has the old key keeps it
@@ -339,6 +360,39 @@ public final class PluginConfig {
         return maxPerPlayer;
     }
 
+    /** RoyalLevels level to the listings allowed from that level on. */
+    public NavigableMap<Integer, Integer> maxPerLevel() {
+        return maxPerLevel;
+    }
+
+    /** The listings {@code max-per-level} allows at this level, or empty when no level in it is reached. */
+    public OptionalInt maxAtLevel(int level) {
+        return maxAtLevel(maxPerLevel, level);
+    }
+
+    static OptionalInt maxAtLevel(NavigableMap<Integer, Integer> limits, int level) {
+        Map.Entry<Integer, Integer> reached = limits.floorEntry(level);
+        return reached == null ? OptionalInt.empty() : OptionalInt.of(reached.getValue());
+    }
+
+    static NavigableMap<Integer, Integer> maxPerLevel(ConfigurationSection section, Consumer<String> warn) {
+        NavigableMap<Integer, Integer> limits = new TreeMap<>();
+        for (String key : section == null ? Set.<String>of() : section.getKeys(false)) {
+            try {
+                int level = Integer.parseInt(key.trim());
+                if (level >= 0 && section.isInt(key)) {
+                    limits.put(level, section.getInt(key));
+                    continue;
+                }
+            } catch (NumberFormatException ignored) {
+                // said below
+            }
+            warn.accept("listings.max-per-level has \"" + key + ": " + section.get(key)
+                    + "\"; expected a level and a number of listings, such as 10: 9. The line is ignored.");
+        }
+        return limits;
+    }
+
     public double feePercent() {
         return feePercent;
     }
@@ -417,6 +471,21 @@ public final class PluginConfig {
     }
 
     /** Days closed listings and their bid history are kept before pruning; 0 = keep forever. */
+    /** Whether the sell and buy screens show what the item goes for. */
+    public boolean priceHints() {
+        return priceHints;
+    }
+
+    /** How many of an auction's last bids the menus list, 0 for none. */
+    public int bidHistoryLines() {
+        return bidHistoryLines;
+    }
+
+    /** How often open menus update times and bids, 0 for never. */
+    public int menuRefreshSeconds() {
+        return menuRefreshSeconds;
+    }
+
     public int closedRetentionDays() {
         return closedRetentionDays;
     }

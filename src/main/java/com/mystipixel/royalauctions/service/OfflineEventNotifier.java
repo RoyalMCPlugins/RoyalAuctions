@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 
 /**
@@ -41,6 +42,7 @@ public final class OfflineEventNotifier implements Listener {
     private final Currencies currencies;
     private final PluginConfig config;
     private final Workers workers;
+    private final UnaryOperator<UUID> profiles; // the profile a player is on, or null
     private final Set<UUID> delivering = ConcurrentHashMap.newKeySet();
     private final Set<UUID> again = ConcurrentHashMap.newKeySet();
     private final Set<UUID> remind = ConcurrentHashMap.newKeySet();
@@ -58,13 +60,14 @@ public final class OfflineEventNotifier implements Listener {
     }
 
     public OfflineEventNotifier(JavaPlugin plugin, AuctionDatabase db, MessageManager messages, Currencies currencies,
-                                PluginConfig config, Workers workers) {
+                                PluginConfig config, Workers workers, UnaryOperator<UUID> profiles) {
         this.plugin = plugin;
         this.db = db;
         this.messages = messages;
         this.currencies = currencies;
         this.config = config;
         this.workers = workers;
+        this.profiles = profiles;
     }
 
     @EventHandler
@@ -161,9 +164,10 @@ public final class OfflineEventNotifier implements Listener {
     }
 
     private Waiting waiting(UUID id) throws SQLException {
-        int items = db.countCollectionItems(id);
+        UUID profile = profiles.apply(id);
+        int items = db.countCollectionItems(id, profile);
         Map<String, Double> earnings = config.manualEarnings()
-                ? AuctionService.earningsByCurrency(db.transactions().unclaimedEarnings(id)) : Map.of();
+                ? AuctionService.earningsByCurrency(db.transactions().unclaimedEarnings(id, profile)) : Map.of();
         return new Waiting(items, earnings);
     }
 
@@ -204,6 +208,7 @@ public final class OfflineEventNotifier implements Listener {
                     pointedAtCollect = true;
                 }
                 case OfflineEvent.OUTBID -> messages.send(player, "away.outbid", "item", item, "amount", amount);
+                case OfflineEvent.OUTBID_WAITING -> messages.send(player, "away.outbid-waiting", "item", item, "amount", amount);
                 case OfflineEvent.REFUND -> messages.send(player, "away.refunded", "item", item, "amount", amount);
                 case OfflineEvent.REMOVED -> {
                     messages.send(player, "away.removed", "item", item);

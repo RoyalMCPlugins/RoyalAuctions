@@ -8,6 +8,7 @@ depend:
   - Vault
 softdepend:
   - eco
+  - libreforge
   - EcoItems
   - EcoArmor
   - Talismans
@@ -17,6 +18,7 @@ softdepend:
   - EcoBits
   - RoyalEconomy
   - RoyalMayors
+  - RoyalLevels
   - RoyalSkyblock
 # JDBC + connection pool are downloaded at runtime by Paper's library loader.
 # Keep these versions identical to the matching dependencies in pom.xml.

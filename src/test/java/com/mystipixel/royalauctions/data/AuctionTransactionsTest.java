@@ -501,6 +501,7 @@ class AuctionTransactionsTest {
         var other = new AuctionDatabase(folder.toFile(), config(), Logger.getAnonymousLogger()); other.init();
         var next = new AtomicInteger(100);
         var accepted = new ConcurrentLinkedQueue<Integer>();
+        var charged = new ConcurrentLinkedQueue<Double>(); var raises = new AtomicInteger();
         try (var executor = Executors.newFixedThreadPool(4)) {
             var start = new CountDownLatch(1);
             List<Future<?>> runs = new ArrayList<>();
@@ -514,7 +515,7 @@ class AuctionTransactionsTest {
                         try {
                             var o = server.reserveBid(l.id(), bidder, "Bidder", amount, previous -> 10, 0, worker).operation();
                             assertTrue(server.begin(o.id(), worker)); server.acknowledge(o.id(), true); server.finish(o.id());
-                            accepted.add(amount);
+                            accepted.add(amount); charged.add(o.charge()); if (o.raise() != null) raises.incrementAndGet();
                         } catch (AuctionTransactions.Rejected busyOrOutbid) {
                             // another server's bid holds the listing, or already beat this one
                         }
@@ -530,8 +531,8 @@ class AuctionTransactionsTest {
         assertEquals(top, current(l).currentBid()); assertEquals(accepted.size(), current(l).bidCount());
         assertEquals(accepted.size(), count("ra_bids")); assertEquals(0, count("ra_operation_locks"));
         var refunds = tx.pending(500);
-        assertEquals(accepted.size() - 1, refunds.size());
-        assertEquals(accepted.stream().mapToInt(Integer::intValue).sum() - top,
+        assertEquals(accepted.size() - 1 - raises.get(), refunds.size(), "every bid but the last and the raised ones");
+        assertEquals(charged.stream().mapToDouble(Double::doubleValue).sum() - top,
                 refunds.stream().mapToDouble(AuctionTransactions.Operation::amount).sum(), 0.0001);
     }
 
@@ -560,6 +561,15 @@ class AuctionTransactionsTest {
     void dropIndex(String name, String table) throws SQLException { sql("DROP INDEX " + name); }
     void downgradeTo(int version) throws SQLException {
         db.close();
+        if (version < 8) {
+            sql("ALTER TABLE ra_listings DROP COLUMN seller_profile"); sql("ALTER TABLE ra_listings DROP COLUMN bidder_profile");
+            sql("ALTER TABLE ra_collection DROP COLUMN profile_id"); sql("ALTER TABLE ra_operations DROP COLUMN profile_id");
+        }
+        if (version < 7) {
+            dropIndex("idx_ra_listings_price_key", "ra_listings");
+            sql("ALTER TABLE ra_listings DROP COLUMN price_key"); sql("ALTER TABLE ra_listings DROP COLUMN quantity");
+            sql("ALTER TABLE ra_operations DROP COLUMN raise_paid");
+        }
         if (version < 4) {
             dropIndex("idx_ra_listings_status_currency_sort", "ra_listings");
             dropIndex("idx_ra_listings_status_category_currency_sort", "ra_listings");
@@ -705,5 +715,363 @@ class AuctionTransactionsTest {
         assertTrue(db.peekEvents(seller).isEmpty(), "nothing until the money moves");
         complete(payout(), true);
         assertEquals(List.of(OfflineEvent.SOLD), db.peekEvents(seller).values().stream().map(OfflineEvent::type).toList());
+    }
+
+    // -- A leader raising their own bid
+
+    AuctionTransactions.Operation raise(Listing l, double amount, double agreed) throws SQLException {
+        return tx.reserveBid(l.id(), alice, "Alice", null, amount, agreed, 2, previous -> 10, 0, worker).operation();
+    }
+    List<AuctionTransactions.Operation> payouts() throws SQLException {
+        return tx.pending(50).stream().filter(o -> o.kind() == AuctionTransactions.Kind.PAYOUT).toList();
+    }
+
+    @Test void raisingYourOwnBidPaysTheDifferenceAndRefundsNothing() throws Exception {
+        var l = seed(ListingType.AUCTION); complete(bid(l, alice, 100), true);
+        var raise = raise(l, 150, 50);
+        assertEquals(150, raise.amount()); assertEquals(50, raise.charge());
+        assertEquals(50, tx.get(raise.id()).charge(), "read back from the database");
+        complete(raise, true);
+        assertEquals(150, current(l).currentBid()); assertEquals(alice, current(l).topBidderId());
+        assertEquals(2, current(l).bidCount()); assertTrue(payouts().isEmpty());
+        assertEquals(0, count("ra_operation_locks"));
+    }
+
+    @Test void outbiddingARaisedBidRefundsAllOfIt() throws Exception {
+        var l = seed(ListingType.AUCTION); complete(bid(l, alice, 100), true);
+        complete(raise(l, 150, 50), true); complete(raise(l, 200, 50), true);
+        var next = bid(l, bob, 210); assertEquals(210, next.charge()); complete(next, true);
+        assertEquals(1, payouts().size());
+        assertEquals(alice, payouts().getFirst().player()); assertEquals(200, payouts().getFirst().amount());
+    }
+
+    @Test void takingDownARaisedAuctionRefundsAllOfIt() throws Exception {
+        var l = seed(ListingType.AUCTION); complete(bid(l, alice, 100), true); complete(raise(l, 150, 50), true);
+        tx.remove(l.id(), false);
+        assertEquals(1, payouts().size());
+        assertEquals(alice, payouts().getFirst().player()); assertEquals(150, payouts().getFirst().amount());
+    }
+
+    @Test void aRaisedAuctionPaysTheSellerTheWholeBid() throws Exception {
+        var l = seed(ListingType.AUCTION); complete(bid(l, alice, 100), true); complete(raise(l, 150, 50), true);
+        expireNow(l); assertTrue(tx.expire(l.id()));
+        assertEquals(1, payouts().size());
+        assertEquals(seller, payouts().getFirst().player()); assertEquals(150, payouts().getFirst().amount());
+    }
+
+    @Test void aRefusedRaiseLeavesTheEarlierBidAsItWas() throws Exception {
+        var l = seed(ListingType.AUCTION); complete(bid(l, alice, 100), true); complete(raise(l, 150, 50), false);
+        assertEquals(100, current(l).currentBid()); assertEquals(1, current(l).bidCount());
+        assertEquals(1, count("ra_bids")); assertTrue(payouts().isEmpty()); assertEquals(0, count("ra_operation_locks"));
+        complete(bid(l, bob, 110), true);
+        assertEquals(100, payouts().getFirst().amount());
+    }
+
+    @Test void aPaidRaiseFinishesOnceAfterARestart() throws Exception {
+        var l = seed(ListingType.AUCTION); complete(bid(l, alice, 100), true);
+        var raise = raise(l, 150, 50);
+        assertTrue(tx.begin(raise.id(), worker)); tx.acknowledge(raise.id(), true); restart();
+        tx.finish(raise.id()); tx.finish(raise.id());
+        assertEquals(150, current(l).currentBid()); assertEquals(2, current(l).bidCount()); assertTrue(payouts().isEmpty());
+    }
+
+    @Test void aRaiseHeldByACrashKeepsTheAuctionAndTheFirstBid() throws Exception {
+        var l = seed(ListingType.AUCTION); complete(bid(l, alice, 100), true);
+        var raise = raise(l, 150, 50); assertTrue(tx.begin(raise.id(), worker)); restart();
+        assertEquals(APPLYING, tx.get(raise.id()).state()); assertEquals(50, tx.get(raise.id()).charge());
+        assertThrows(AuctionTransactions.Rejected.class, () -> bid(l, bob, 500));
+        expireNow(l); assertFalse(tx.expire(l.id()));
+        assertEquals(100, current(l).currentBid()); assertTrue(payouts().isEmpty());
+    }
+
+    @Test void aRaiseIsRefusedWhenSomeoneElseLeadsMeanwhile() throws Exception {
+        var l = seed(ListingType.AUCTION); complete(bid(l, alice, 100), true); complete(bid(l, bob, 110), true);
+        var refused = assertThrows(AuctionTransactions.Rejected.class, () -> raise(l, 150, 50));
+        assertEquals("outbid-meanwhile", refused.key);
+        assertEquals(0, count("ra_operation_locks")); assertEquals(bob, current(l).topBidderId());
+        assertEquals(150, raise(l, 150, 150).charge(), "agreeing to the whole bid is fine");
+    }
+
+    @Test void aRaiseCostsLessWhenTheirOwnBidWentUpMeanwhile() throws Exception {
+        var l = seed(ListingType.AUCTION); complete(bid(l, alice, 100), true); complete(raise(l, 150, 50), true);
+        assertEquals(50, raise(l, 200, 100).charge());
+    }
+
+    @Test void aDifferenceTheCurrencyCannotMoveIsPaidInFullAndRefunded() throws Exception {
+        var l = seed(ListingType.AUCTION); complete(bid(l, alice, 100.555), true);
+        assertEquals("outbid-meanwhile", assertThrows(AuctionTransactions.Rejected.class, () -> raise(l, 150, 49.45)).key);
+        var full = raise(l, 150, 150); assertNull(full.raise()); assertEquals(150, full.charge());
+        complete(full, true);
+        assertEquals(alice, payouts().getFirst().player()); assertEquals(100.555, payouts().getFirst().amount());
+    }
+
+    @Test void theDifferenceIsExact() throws Exception {
+        var l = seedIn(ListingType.AUCTION, "money", 0.1); complete(bid(l, alice, 100.1), true);
+        assertEquals(50.2, raise(l, 150.3, 50.2).charge());
+    }
+
+    @Test void aBidFromBeforeRaisesStillRefundsTheOneBeforeIt() throws Exception {
+        var l = seed(ListingType.AUCTION); complete(bid(l, alice, 100), true);
+        var old = bid(l, alice, 150); assertTrue(tx.begin(old.id(), worker)); tx.acknowledge(old.id(), true);
+        downgradeTo(6); open();
+        assertEquals(AuctionDatabase.SCHEMA_VERSION, schemaVersion());
+        assertNull(tx.get(old.id()).raise()); assertEquals(150, tx.get(old.id()).charge());
+        tx.finish(old.id());
+        assertEquals(1, payouts().size()); assertEquals(100, payouts().getFirst().amount());
+    }
+
+    // -- What open menus and price hints read
+
+    @Test void bidHistoryIsNewestFirstAndLimited() throws Exception {
+        var l = seed(ListingType.AUCTION); var quiet = seed(ListingType.AUCTION);
+        complete(bid(l, alice, 100), true); complete(bid(l, bob, 110), true); complete(bid(l, alice, 120), true);
+        var bids = db.recentBids(List.of(l.id(), quiet.id()), 2);
+        assertEquals(Set.of(l.id()), bids.keySet());
+        assertEquals(List.of(120d, 110d), bids.get(l.id()).stream().map(PlacedBid::amount).toList());
+        assertEquals(alice, bids.get(l.id()).getFirst().bidderId());
+    }
+
+    @Test void bidStatesFollowTheListing() throws Exception {
+        var l = seed(ListingType.AUCTION); var bin = seed(ListingType.BIN);
+        assertSame(l, l.with(null));
+        complete(bid(l, alice, 100), true);
+        var states = db.bidStates(List.of(l.id(), bin.id(), UUID.randomUUID()));
+        assertEquals(Set.of(l.id(), bin.id()), states.keySet());
+        Listing fresh = l.with(states.get(l.id()));
+        assertEquals(100, fresh.currentBid()); assertEquals(alice, fresh.topBidderId()); assertTrue(fresh.isOpen());
+        assertSame(fresh, fresh.with(states.get(l.id())), "nothing changed");
+        assertTrue(db.bidStates(List.of()).isEmpty());
+        complete(tx.reserveBuy(bin.id(), bob, "Bob", 100, worker).operation(), true);
+        assertFalse(bin.with(db.bidStates(List.of(bin.id())).get(bin.id())).isOpen());
+    }
+
+    Listing priced(ListingType type, String currency, double price, String key, int quantity) throws SQLException {
+        Listing l = new Listing(UUID.randomUUID(), seller, "Seller", bytes, "Test item", "misc", null, type, price,
+                System.currentTimeMillis(), System.currentTimeMillis() + 600_000, ListingStatus.ACTIVE, 0, null, null, 0, "", currency, key, quantity);
+        try (var c = connection()) { AuctionDatabase.insertListing(c, l, ListingStatus.ACTIVE); }
+        return l;
+    }
+
+    @Test void pricesArePerItemAndPerCurrency() throws Exception {
+        assertEquals(ItemPrices.NONE, db.prices("diamond", "money"));
+        priced(ListingType.BIN, "money", 640, "diamond", 64); var single = priced(ListingType.BIN, "money", 12, "diamond", 1);
+        priced(ListingType.BIN, "money", 1, "dirt", 1); priced(ListingType.BIN, "tokens", 2, "diamond", 1);
+        priced(ListingType.BIN, "money", 1, "", 1); priced(ListingType.AUCTION, "money", 1, "diamond", 1);
+        expireNow(priced(ListingType.BIN, "money", 3, "diamond", 1));
+        var prices = db.prices("diamond", "money");
+        assertEquals(10, prices.lowest().orElseThrow()); assertTrue(prices.lastSold().isEmpty());
+        complete(tx.reserveBuy(single.id(), alice, "Alice", 12, worker).operation(), true);
+        assertEquals(12, db.prices("diamond", "money").lastSold().orElseThrow());
+        var auction = priced(ListingType.AUCTION, "money", 10, "diamond", 4);
+        complete(bid(auction, alice, 100), true); expireNow(auction); assertTrue(tx.expire(auction.id()));
+        sql("UPDATE ra_listings SET sold_at=sold_at+1000 WHERE id=?", auction.id());
+        prices = db.prices("diamond", "money");
+        assertEquals(25, prices.lastSold().orElseThrow(), "the winning bid, per item");
+        assertTrue(prices.lastSoldAt() > 0);
+        assertEquals(ItemPrices.NONE, db.prices("", "money")); assertEquals(ItemPrices.NONE, db.prices(null, "money"));
+    }
+
+    @Test void priceKeysOfOldListingsAreFilledInOnce() throws Exception {
+        int amount = com.mystipixel.royalauctions.search.PriceKeyBackfill.BATCH_SIZE + 3;
+        for (int i = 0; i < amount; i++) seed(ListingType.BIN);
+        var sold = seed(ListingType.BIN); complete(tx.reserveBuy(sold.id(), alice, "Alice", 100, worker).operation(), true);
+        var cancelled = seed(ListingType.BIN); tx.cancel(cancelled.id(), seller);
+        var known = priced(ListingType.BIN, "money", 5, "known", 1);
+        sql("UPDATE ra_listings SET item_data='not base64!' WHERE id=?", seed(ListingType.BIN).id());
+        var reads = new AtomicInteger(); var finished = new AtomicInteger();
+        var backfill = new com.mystipixel.royalauctions.search.PriceKeyBackfill(db, data -> {
+            if (reads.getAndIncrement() == 0) throw new IllegalStateException("unreadable");
+            return new PriceKey("diamond", 2);
+        }, Runnable::run, Runnable::run, () -> false, finished::incrementAndGet, Logger.getAnonymousLogger());
+        backfill.start();
+        assertEquals(1, finished.get());
+        assertEquals(amount + 1, reads.get(), "active and sold, not cancelled or known");
+        assertEquals(50, db.prices("diamond", "money").lowest().orElseThrow());
+        assertEquals("known", current(known).priceKey());
+        backfill.start();
+        assertEquals(amount + 1, reads.get()); assertEquals(2, finished.get());
+        assertTrue(db.listingsWithoutPriceKey().isEmpty(), "unreadable ones are not tried again");
+    }
+
+    @Test void sellerAndPriceFiltersUseTheShownPrice() throws Exception {
+        var cheap = seedIn(ListingType.BIN, "money", 10); var auction = seedIn(ListingType.AUCTION, "money", 5);
+        complete(bid(auction, alice, 500), true);
+        java.util.function.Function<String, List<UUID>> search = text -> {
+            try {
+                return db.browse(com.mystipixel.royalauctions.search.SearchRequest.parse(text, new com.mystipixel.royalauctions.search.SearchTerms())
+                        .query(null, null, null, SortOrder.PRICE_LOW), 0, 50).rows().stream().map(Listing::id).toList();
+            } catch (SQLException e) { throw new IllegalStateException(e); }
+        };
+        assertEquals(List.of(cheap.id(), auction.id()), search.apply("seller:sELLER"));
+        assertEquals(List.of(), search.apply("seller:Sell"));
+        assertEquals(List.of(auction.id()), search.apply("min:0.5k"));
+        assertEquals(List.of(cheap.id()), search.apply("test max:10"));
+        assertEquals(List.of(cheap.id(), auction.id()), search.apply("min:10 max:500 item"));
+        assertEquals(List.of(), search.apply("max:cheap"));
+        assertEquals(List.of(), search.apply("seller:' OR 1=1 --"));
+    }
+
+    // -- What belongs to a profile
+
+    final UUID apple = UUID.randomUUID(), berry = UUID.randomUUID();
+
+    AuctionTransactions.Operation bidOn(Listing l, UUID bidder, UUID profile, double amount, double agreed) throws SQLException {
+        return tx.reserveBid(l.id(), bidder, "Bidder", profile, amount, agreed, 2, previous -> 10, 60_000, worker).operation();
+    }
+    /** Listed by the seller on {@code profile}, through the journal. */
+    Listing listOn(UUID profile, ListingType type) throws SQLException {
+        var captured = tx.reserveCapture(seller, "Seller", profile, bytes, worker).operation(); complete(captured, true);
+        var l = new Listing(UUID.randomUUID(), seller, "Seller", bytes, "Test item", "misc", null, type, 100, System.currentTimeMillis(),
+                System.currentTimeMillis() + 600_000, ListingStatus.ACTIVE, 0, null, null, 0, null, "money", null, 0, profile, null);
+        complete(tx.reserveCreate(l, captured.collection(), 0, -1, worker).operation(), true);
+        return current(l);
+    }
+    static Map<UUID, UUID> on(Object... playersAndProfiles) {
+        Map<UUID, UUID> out = new HashMap<>();
+        for (int i = 0; i < playersAndProfiles.length; i += 2) out.put((UUID) playersAndProfiles[i], (UUID) playersAndProfiles[i + 1]);
+        return out;
+    }
+
+    @Test void aPurchaseBelongsToTheProfileThatBoughtAndTheMoneyToTheOneThatListed() throws Exception {
+        var l = listOn(apple, ListingType.BIN);
+        assertEquals(apple, l.sellerProfile());
+        complete(tx.reserveBuy(l.id(), alice, "Alice", berry, 100, worker).operation(), true);
+        assertTrue(db.collectionItems(alice, apple).isEmpty()); assertEquals(0, db.countCollectionItems(alice, apple));
+        assertEquals(1, db.collectionItems(alice, berry).size()); assertEquals(1, db.countCollectionItems(alice, berry));
+        UUID item = db.collectionItems(alice).getFirst().id();
+        var refused = assertThrows(AuctionTransactions.Rejected.class, () -> tx.reserveClaim(item, alice, "Alice", apple, worker));
+        assertEquals("other-profile", refused.key); assertEquals(0, count("ra_operation_locks"));
+        // nor can it be listed again from there
+        var again = new Listing(UUID.randomUUID(), alice, "Alice", bytes, "Test item", "misc", null, ListingType.BIN, 100, 0,
+                System.currentTimeMillis() + 600_000, ListingStatus.DRAFT, 0, null, null, 0, null, "money", null, 0, apple, null);
+        assertThrows(AuctionTransactions.Rejected.class, () -> tx.reserveCreate(again, item, 0, -1, worker));
+        assertTrue(tx.unclaimedEarnings(seller, berry).isEmpty()); assertEquals(1, tx.unclaimedEarnings(seller, apple).size());
+        assertTrue(tx.recoverable(50, false, on(seller, berry)).isEmpty());
+        assertEquals(1, tx.recoverable(50, false, on(seller, apple)).size());
+        assertEquals(Map.of(berry, new AuctionTransactions.Waiting(1, Map.of())), tx.waitingElsewhere(alice, apple));
+        assertEquals(Map.of(apple, new AuctionTransactions.Waiting(0, Map.of("money", 100d))), tx.waitingElsewhere(seller, berry));
+        assertTrue(tx.waitingElsewhere(seller, apple).isEmpty());
+        complete(tx.reserveClaim(item, alice, "Alice", berry, worker).operation(), true);
+        assertTrue(db.collectionItems(alice).isEmpty());
+    }
+
+    @Test void refundsAndReturnsGoBackToTheirProfile() throws Exception {
+        var outbid = listOn(apple, ListingType.AUCTION);
+        complete(bidOn(outbid, alice, berry, 100, 100), true);
+        assertEquals(berry, current(outbid).bidderProfile());
+        complete(bidOn(outbid, bob, null, 120, 120), true);
+        assertEquals(List.of(OfflineEvent.OUTBID_WAITING), db.peekEvents(alice).values().stream().map(OfflineEvent::type).toList());
+        complete(payout(), true); assertEquals(1, db.peekEvents(alice).size(), "told once");
+        assertNull(current(outbid).bidderProfile());
+        tx.remove(outbid.id(), true);
+        assertEquals(1, db.collectionItems(seller, apple).size()); assertTrue(db.collectionItems(seller, berry).isEmpty());
+        assertNull(tx.pending(50).stream().filter(o -> o.player().equals(bob)).findFirst().orElseThrow().profile());
+
+        var expired = listOn(berry, ListingType.BIN); expireNow(expired); assertTrue(tx.expire(expired.id()));
+        var cancelled = listOn(berry, ListingType.BIN); tx.cancel(cancelled.id(), seller);
+        assertEquals(2, db.collectionItems(seller, berry).size());
+        var won = listOn(berry, ListingType.AUCTION);
+        complete(bidOn(won, alice, apple, 100, 100), true); expireNow(won); tx.expire(won.id());
+        assertEquals(1, db.collectionItems(alice, apple).size()); assertTrue(db.collectionItems(alice, berry).isEmpty());
+        assertEquals(berry, tx.unclaimedEarnings(seller).getFirst().profile());
+    }
+
+    @Test void onlyTheProfileThatLeadsRaisesForTheDifference() throws Exception {
+        var l = listOn(apple, ListingType.AUCTION);
+        complete(bidOn(l, alice, apple, 100, 100), true);
+        assertEquals(50, bidOn(seedAuctionLedBy(alice, apple), alice, apple, 150, 50).charge());
+        assertThrows(AuctionTransactions.Rejected.class, () -> bidOn(l, alice, berry, 150, 50));
+        var whole = bidOn(l, alice, berry, 150, 150);
+        assertNull(whole.raise()); assertEquals(150, whole.charge()); complete(whole, true);
+        assertEquals(berry, current(l).bidderProfile());
+        assertEquals(100, payout().amount()); assertEquals(apple, payout().profile());
+        complete(bidOn(l, bob, null, 200, 200), true); // still refunds berry
+        assertEquals(Set.of(apple, berry), payouts().stream().map(AuctionTransactions.Operation::profile).collect(java.util.stream.Collectors.toSet()));
+    }
+    Listing seedAuctionLedBy(UUID bidder, UUID profile) throws SQLException {
+        var l = listOn(null, ListingType.AUCTION); complete(bidOn(l, bidder, profile, 100, 100), true); return l;
+    }
+
+    @Test void aRaiseWithoutProfilesKeepsTheProfileThatPaid() throws Exception {
+        var l = seedAuctionLedBy(alice, apple);
+        complete(bidOn(l, alice, null, 150, 50), true);
+        assertEquals(apple, current(l).bidderProfile());
+    }
+
+    @Test void whatIsOlderThanProfilesStaysWithThePlayerOnEveryProfile() throws Exception {
+        var sold = seed(ListingType.BIN); var led = seed(ListingType.AUCTION); var open = seed(ListingType.AUCTION); var stored = capture();
+        complete(tx.reserveBuy(sold.id(), alice, "Alice", 100, worker).operation(), true);
+        complete(bid(led, alice, 100), true); complete(bid(open, alice, 100), true);
+        var interrupted = bid(open, bob, 200); assertTrue(tx.begin(interrupted.id(), worker)); tx.acknowledge(interrupted.id(), true);
+        downgradeTo(6); open();
+        assertEquals(AuctionDatabase.SCHEMA_VERSION, schemaVersion());
+        for (UUID profile : List.of(apple, berry)) {
+            assertEquals(1, db.collectionItems(alice, profile).size());
+            assertEquals(1, tx.unclaimedEarnings(seller, profile).size());
+            assertEquals(1, tx.recoverable(50, false, on(seller, profile)).stream().filter(o -> o.state() == READY).count());
+        }
+        assertTrue(tx.waitingElsewhere(alice, apple).isEmpty());
+        tx.finish(interrupted.id()); // its refund goes to a leader from before profiles
+        assertEquals(1, tx.recoverable(50, false, on(alice, berry)).stream().filter(o -> o.state() == READY).count());
+        complete(tx.reserveClaim(stored.collection(), seller, "Seller", apple, worker).operation(), true);
+        // the leader from before raises from whichever profile they are on, which leads from then on
+        complete(bidOn(led, alice, berry, 150, 50), true);
+        assertEquals(berry, current(led).bidderProfile());
+    }
+
+    @Test void coopMembersOnDifferentProfilesDoNotLoseTheirPlace() throws Exception {
+        var l = listOn(apple, ListingType.BIN);
+        complete(tx.reserveBuy(l.id(), alice, "Alice", berry, 100, worker).operation(), true);
+        // the seller's money is for apple, which only bob is on: it may come back here, and the caller asks again
+        for (var o : tx.recoverable(50, false, on(seller, berry, bob, apple)))
+            assertFalse(AuctionTransactions.reaches(on(seller, berry, bob, apple).get(o.player()), o.profile()));
+        // a server whose profiles aren't known pays everyone it sees
+        assertEquals(1, tx.recoverable(50, false, on(seller, null)).size());
+    }
+
+    @Test void aCoopMemberWhoIsPaidOutTakesEverythingAlong() throws Exception {
+        var sold = listOn(apple, ListingType.BIN); complete(tx.reserveBuy(sold.id(), alice, "Alice", apple, 100, worker).operation(), true);
+        var listed = listOn(apple, ListingType.BIN); var led = listOn(null, ListingType.AUCTION);
+        complete(bidOn(led, alice, apple, 100, 100), true);
+        for (int repeat = 0; repeat < 2; repeat++) { tx.moveProfile(seller, apple, berry); tx.moveProfile(alice, apple, berry); }
+        assertEquals(berry, current(listed).sellerProfile()); assertEquals(berry, current(led).bidderProfile());
+        assertEquals(1, db.collectionItems(alice, berry).size()); assertEquals(1, tx.unclaimedEarnings(seller, berry).size());
+        assertTrue(db.collectionItems(alice, apple).isEmpty()); assertTrue(tx.unclaimedEarnings(seller, apple).isEmpty());
+    }
+
+    @Test void aBidUnderWayFollowsAPaidOutMember() throws Exception {
+        var l = listOn(null, ListingType.AUCTION); var o = bidOn(l, alice, apple, 100, 100);
+        assertTrue(tx.begin(o.id(), worker)); tx.moveProfile(alice, apple, berry); tx.acknowledge(o.id(), true); tx.finish(o.id());
+        assertEquals(berry, current(l).bidderProfile());
+    }
+
+    @Test void aCoopThatKeepsAMembersThingsGetsThemAll() throws Exception {
+        var sold = listOn(apple, ListingType.BIN); complete(tx.reserveBuy(sold.id(), alice, "Alice", apple, 100, worker).operation(), true);
+        var other = listOn(berry, ListingType.BIN); var listed = listOn(apple, ListingType.BIN); var led = listOn(null, ListingType.AUCTION);
+        complete(bidOn(led, alice, apple, 100, 100), true);
+        for (int repeat = 0; repeat < 2; repeat++) { tx.moveOwner(seller, apple, bob, "Bob"); tx.moveOwner(alice, apple, bob, "Bob"); }
+        assertEquals(1, db.collectionItems(bob, apple).size()); assertTrue(db.collectionItems(alice).isEmpty());
+        assertEquals(1, tx.unclaimedEarnings(bob, apple).size()); assertTrue(tx.unclaimedEarnings(seller).isEmpty());
+        assertEquals(bob, current(listed).sellerId()); assertEquals("Bob", current(listed).sellerName());
+        assertEquals(List.of(led.id()), db.activeListingsBidOnBy(bob).stream().map(Listing::id).toList());
+        assertEquals(new AuctionDatabase.HubCounts(1, 1, 1), db.hubCounts(bob));
+        assertEquals(bob, current(led).topBidderId()); assertEquals(seller, current(other).sellerId());
+    }
+
+    @Test void anItemBeingHandedOutStaysWithItsOwner() throws Exception {
+        var l = listOn(null, ListingType.BIN); complete(tx.reserveBuy(l.id(), alice, "Alice", apple, 100, worker).operation(), true);
+        var claim = tx.reserveClaim(db.collectionItems(alice).getFirst().id(), alice, "Alice", apple, worker).operation();
+        assertTrue(tx.begin(claim.id(), worker));
+        tx.moveOwner(alice, apple, bob, "Bob");
+        assertTrue(db.collectionItems(bob).isEmpty());
+        tx.acknowledge(claim.id(), true); tx.finish(claim.id());
+        assertEquals(0, count("ra_collection"));
+    }
+
+    @Test void staffCanReleaseWhatIsLeftOnADeletedProfile() throws Exception {
+        var sold = listOn(apple, ListingType.BIN); listOn(apple, ListingType.BIN);
+        complete(tx.reserveBuy(sold.id(), alice, "Alice", apple, 100, worker).operation(), true);
+        assertEquals(2, tx.unbind(seller)); assertEquals(1, tx.unbind(alice)); assertEquals(0, tx.unbind(alice));
+        assertEquals(1, db.collectionItems(alice, berry).size()); assertEquals(1, tx.unclaimedEarnings(seller, berry).size());
     }
 }

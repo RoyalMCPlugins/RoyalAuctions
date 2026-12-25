@@ -96,7 +96,7 @@ public final class AuctionCommand implements CommandExecutor, TabCompleter {
                 }
             }
             case "collect", "collection" -> {
-                if (args.length == 2 && args[1].equalsIgnoreCase("all")) gui.service().claimAll(player, () -> { });
+                if (args.length == 2 && args[1].equalsIgnoreCase("all")) gui.service().claimAll(player, () -> gui.service().tellElsewhere(player));
                 else gui.openCollection(player);
             }
             case "listings", "mylistings" -> gui.openListings(player);

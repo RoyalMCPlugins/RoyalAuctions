@@ -12,6 +12,8 @@ import com.mystipixel.royalauctions.gui.TextInput;
 import com.mystipixel.royalauctions.gui.menu.MenuManager;
 import com.mystipixel.royalauctions.hooks.AuctionPlaceholderExpansion;
 import com.mystipixel.royalauctions.hooks.EcoHook;
+import com.mystipixel.royalauctions.hooks.LevelsHook;
+import com.mystipixel.royalauctions.hooks.LibreforgeTriggers;
 import com.mystipixel.royalauctions.hooks.VaultHook;
 import com.mystipixel.royalauctions.message.MessageManager;
 import com.mystipixel.royalauctions.search.SearchTerms;
@@ -19,6 +21,8 @@ import com.mystipixel.royalauctions.service.AuctionService;
 import com.mystipixel.royalauctions.service.OfflineEventNotifier;
 import com.mystipixel.royalauctions.service.Workers;
 import com.mystipixel.royalauctions.util.CommandAlias;
+import com.mystipixel.royalcommon.storage.DuplicateServerCheck;
+import com.mystipixel.royalcommon.config.MissingKeys;
 import com.mystipixel.royalcommon.storage.ServerId;
 import net.milkbowl.vault.economy.Economy;
 import org.bukkit.event.EventHandler;
@@ -34,6 +38,7 @@ import org.bukkit.enchantments.Enchantment;
 import java.io.File;
 import java.io.IOException;
 import java.time.Duration;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -77,8 +82,10 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
     private BukkitTask expiryTask;
     private BukkitTask recoveryTask;
     private BukkitTask pruneTask;
+    private BukkitTask menuTask;
     // longer than the daily period, so the server that pruned last keeps the job; another takes it over a day
     // after that server stops
+    private static final long SERVER_ID_CHECK_TICKS = 30 * 20L;
     private static final Duration PRUNE_LEASE = Duration.ofHours(25);
     private BukkitTask eventPollTask;
     private String serverId;
@@ -103,6 +110,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
     public void onEnable() {
         try {
             configFile.load();
+            addNewSettings();
         } catch (BadYamlException e) {
             // never on the shipped defaults instead: those would open an empty SQLite auction house beside a MySQL one
             Startup.fail(this, "Could not read the configuration", e);
@@ -144,6 +152,11 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
+
+        // not in finishEnable: libreforge must know the triggers before it reads the configs that use them
+        LibreforgeTriggers triggers = new LibreforgeTriggers(getLogger(), categories::keyOf);
+        getServer().getPluginManager().registerEvents(triggers, this);
+        triggers.registerIfEnabled(getServer().getPluginManager().getPlugin(LibreforgeTriggers.LIBREFORGE));
 
         // The economy provider is a separate plugin and may register after we enable, so wait for it
         // rather than disabling over load order. The listener also follows later provider changes.
@@ -193,6 +206,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
                     + (config.taxEnabled() ? ", and the sale tax, within " + config.taxMayorMin() + " to "
                     + config.taxMayorMax() : "") + ".");
         }
+        service.levels(new LevelsHook(getLogger())::level);
         SkyblockSave skyblockSave = new SkyblockSave(getLogger());
         service.saver(player -> {
             // a running RoyalSkyblock too old to confirm a save answers false after starting one
@@ -203,7 +217,18 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         service.balanceSaver(skyblockSave::saveNow);
         SkyblockProfiles profiles = new SkyblockProfiles(this,
                 player -> service.busy(player.getUniqueId()) ? messages.text("exchange.finish-first") : null,
-                player -> guiManager.leaveCreateSession(player));
+                player -> guiManager.leaveProfile(player),
+                new SkyblockProfiles.Changes() {
+                    @Override
+                    public void moved(java.util.UUID player, java.util.UUID from, java.util.UUID to) {
+                        service.profileMoved(player, from, to);
+                    }
+
+                    @Override
+                    public void claimed(java.util.UUID former, java.util.UUID profile, org.bukkit.entity.Player heir) {
+                        service.profileClaimed(former, profile, heir);
+                    }
+                });
         service.profiles(profiles);
         getServer().getPluginManager().registerEvents(profiles, this);
         profiles.connect();
@@ -219,7 +244,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
                 new com.mystipixel.royalauctions.gui.AuctionHouseApi(guiManager), this, ServicePriority.Normal);
 
         getServer().getPluginManager().registerEvents(new AuctionGuiListener(guiManager), this);
-        var notifier = new OfflineEventNotifier(this, database, messages, currencies, config, workers);
+        var notifier = new OfflineEventNotifier(this, database, messages, currencies, config, workers, service::profile);
         getServer().getPluginManager().registerEvents(notifier, this);
         service.eventNotifier(notifier::notifyOnline);
         service.lease(database.lease(serverId));
@@ -229,6 +254,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
             eventPollTask = getServer().getScheduler().runTaskTimer(this, () -> notifier.pollOnline(
                     getServer().getOnlinePlayers().stream().map(org.bukkit.entity.Player::getUniqueId).toList()), period, period);
             getLogger().info("Sharing the auction database as server " + serverId + ".");
+            watchForSameServerId();
         }
 
         AuctionCommand command = new AuctionCommand(this, guiManager, messages);
@@ -240,6 +266,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
 
         scheduleExpiryTask();
         schedulePruneTask();
+        scheduleMenuRefresh();
         // Timers only enqueue: the work runs on the plugin's own database threads, which shutdown
         // waits for, instead of Bukkit async tasks that could still be running as storage closes.
         recoveryTask = getServer().getScheduler().runTaskTimer(this, () -> {
@@ -258,6 +285,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
             categories.auditCustomItems();
             service.repairAllCategories();
             service.backfillEnchantmentIndex();
+            service.backfillPriceKeys();
         }, 100L);
 
         if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
@@ -360,6 +388,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         if (pruneTask != null) {
             pruneTask.cancel();
         }
+        if (menuTask != null) menuTask.cancel();
         if (recoveryTask != null) recoveryTask.cancel();
         if (eventPollTask != null) eventPollTask.cancel();
         // Finish (or durably decline) every in-flight exchange before storage closes.
@@ -378,6 +407,27 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         }
     }
 
+    // currencies and tier icons are the server's own lists
+    private void addNewSettings() {
+        MissingKeys missing = MissingKeys.in(configFile).keepAsIs("currencies").leaveOut("tiers.icons");
+        if (getConfig().isSet("expiry-sweep-minutes")) {
+            missing.leaveOut("expiry-sweep-seconds");   // it would replace the interval the server set
+        }
+        missing.applyAndLog();
+    }
+
+    // A copied server folder brings its server-id.txt along, and both servers would then hold the same leases.
+    private void watchForSameServerId() {
+        DuplicateServerCheck check = database.duplicateServerCheck(serverId);
+        getServer().getScheduler().runTaskTimer(this, () -> workers.async(() -> {
+            try {
+                check.beat();
+            } catch (SQLException e) {
+                getLogger().log(Level.WARNING, "Could not check for a second server with this server's id", e);
+            }
+        }), 20L, SERVER_ID_CHECK_TICKS);
+    }
+
     private void scheduleExpiryTask() {
         if (expiryTask != null) {
             expiryTask.cancel();
@@ -385,6 +435,18 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         long interval = config.expirySweepTicks();
         this.expiryTask = getServer().getScheduler()
                 .runTaskTimer(this, () -> workers.async(service::sweepExpired), interval, interval);
+    }
+
+    // Countdowns and bids in open menus. 0 in config leaves menus as they were when opened.
+    private void scheduleMenuRefresh() {
+        if (menuTask != null) {
+            menuTask.cancel();
+            menuTask = null;
+        }
+        long period = config.menuRefreshSeconds() * 20L;
+        if (period > 0) {
+            this.menuTask = getServer().getScheduler().runTaskTimer(this, guiManager::refreshMenus, period, period);
+        }
     }
 
     // Daily prune, first pass 5 minutes after start. 0 in config keeps everything.
@@ -441,6 +503,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         loadSearchTerms();
         scheduleExpiryTask();
         schedulePruneTask();
+        scheduleMenuRefresh();
         categories.auditCustomItems();
         // Categories may have been renamed: refile listings whose category id no longer exists.
         service.repairAllCategories();

@@ -4,13 +4,15 @@ import com.mystipixel.royalauctions.api.AuctionCategory;
 import com.mystipixel.royalauctions.api.AuctionClaim;
 import com.mystipixel.royalauctions.api.AuctionHouse;
 import com.mystipixel.royalauctions.api.AuctionListing;
+import com.mystipixel.royalauctions.api.AuctionRarity;
 import com.mystipixel.royalauctions.currency.Amounts;
+import com.mystipixel.royalauctions.data.ItemPrices;
 import com.mystipixel.royalauctions.data.Listing;
 import com.mystipixel.royalauctions.data.ListingQuery;
 import com.mystipixel.royalauctions.data.ListingStatus;
 import com.mystipixel.royalauctions.data.ListingType;
 import com.mystipixel.royalauctions.data.SortOrder;
-import com.mystipixel.royalauctions.search.SearchTerms;
+import com.mystipixel.royalauctions.search.SearchRequest;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
@@ -33,6 +35,11 @@ public final class AuctionHouseApi implements AuctionHouse {
     @Override
     public List<AuctionCategory> categories() {
         return List.copyOf(menus.categories().categories());
+    }
+
+    @Override
+    public List<AuctionRarity> rarities() {
+        return List.copyOf(menus.tiers().tiers());
     }
 
     @Override
@@ -123,11 +130,36 @@ public final class AuctionHouseApi implements AuctionHouse {
 
     @Override
     public void browse(String category, String search, Sort sort, int page, int perPage, Consumer<Page> result) {
-        SearchTerms.Match terms = search == null ? SearchTerms.Match.NONE : menus.searchTerms().resolve(search);
-        var query = new ListingQuery(category, null, null, search, SortOrder.valueOf(sort.name()),
-                terms.itemNames(), terms.enchantmentTokens());
+        browse(new Filter(category, null, Kind.ANY, search), sort, page, perPage, result);
+    }
+
+    @Override
+    public void browse(Filter filter, Sort sort, int page, int perPage, Consumer<Page> result) {
+        ListingType type = switch (filter.kind()) {
+            case ANY -> null;
+            case AUCTION -> ListingType.AUCTION;
+            case BUY_NOW -> ListingType.BIN;
+        };
+        ListingQuery query = SearchRequest.parse(filter.search(), menus.searchTerms())
+                .query(filter.category(), filter.rarity(), type, SortOrder.valueOf(sort.name()));
         menus.service().loadBrowsePage(query, Math.max(0, page), Math.max(1, perPage), -1,
                 found -> result.accept(new Page(List.copyOf(found.rows()), found.total())));
+    }
+
+    @Override
+    public void bids(UUID auction, int limit, Consumer<List<Bid>> result) {
+        menus.service().loadRecentBids(List.of(auction), Math.clamp(limit, 1, 100), found -> result.accept(
+                found.getOrDefault(auction, List.of()).stream()
+                        .map(b -> new Bid(b.bidderId(), b.bidderName(), b.amount(), b.placedAt())).toList()));
+    }
+
+    @Override
+    public void prices(ItemStack item, String currency, Consumer<Prices> result) {
+        menus.service().loadPrices(menus.service().priceKey(item).key(), currency,
+                found -> {
+                    ItemPrices prices = found == null ? ItemPrices.NONE : found;
+                    result.accept(new Prices(prices.lowest(), prices.lastSold(), prices.lastSoldAt()));
+                });
     }
 
     @Override
@@ -170,6 +202,11 @@ public final class AuctionHouseApi implements AuctionHouse {
     public void buy(Player buyer, AuctionListing shown, Runnable done) {
         if (unreadable(buyer, own(shown), done)) return;
         menus.service().purchase(buyer, own(shown), done);
+    }
+
+    @Override
+    public double bidCharge(Player bidder, AuctionListing shown, double amount) {
+        return menus.service().bidCharge(own(shown), bidder.getUniqueId(), amount);
     }
 
     @Override

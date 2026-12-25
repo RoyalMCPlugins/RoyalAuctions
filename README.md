@@ -18,6 +18,8 @@ Part of a suite with [RoyalBank](https://github.com/RoyalMCPlugins/RoyalBank),
 - [Permissions](#permissions)
 - [Menus](#menus)
 - [Searching](#searching)
+- [Bidding](#bidding)
+- [Price hints](#price-hints)
 - [Categories](#categories)
 - [Item tiers](#item-tiers)
 - [Confirmations](#confirmations)
@@ -29,6 +31,7 @@ Part of a suite with [RoyalBank](https://github.com/RoyalMCPlugins/RoyalBank),
 - [Reliability and recovery](#reliability-and-recovery)
 - [PlaceholderAPI](#placeholderapi)
 - [NPCs (Citizens)](#npcs-citizens)
+- [Quests and battle passes (libreforge)](#quests-and-battle-passes-libreforge)
 - [Building](#building)
 - [Gotchas](#gotchas)
 
@@ -40,7 +43,7 @@ Part of a suite with [RoyalBank](https://github.com/RoyalMCPlugins/RoyalBank),
 |---|---|
 | **Server** | Paper 26.2 or newer (Java 25) |
 | **Required** | Vault **and an economy provider** (EssentialsX, CMI, an EcoBits currency with `vault: true`, …) |
-| **Optional** | eco suite, PlaceholderAPI, EconGuard, Citizens, RoyalMayors |
+| **Optional** | eco suite, PlaceholderAPI, EconGuard, Citizens, RoyalMayors, RoyalLevels |
 
 The eco suite is entirely optional. Without it you lose custom-item categorisation and the tier
 filter; everything else works, and the plugin never touches an eco class.
@@ -68,7 +71,7 @@ command's tab completion and apply on restart.
 | `/ah bids` | Auctions you have bid on ("top bidder on X of Y") |
 | `/ah sell` *(or `create`)* | Create-auction flow |
 | `/ah sell <price>` | List the held stack at a fixed price in money, for the default duration, without the menu |
-| `/ah search <query>` | Search listings by name or enchantment |
+| `/ah search <query>` | Search listings by name or enchantment, also with `seller:Name`, `min:1m` and `max:5m` |
 | `/ah listings` | Manage your own listings |
 | `/ah collect` | Claim purchases and returned items |
 | `/ah <username>` | View that player's active auctions |
@@ -82,7 +85,7 @@ command's tab completion and apply on restart.
 |---|---|---|
 | `royalauctions.use` | `true` | Open and browse |
 | `royalauctions.sell` | `true` | List items (checked on every way into the create menu, not only `/ah sell`) |
-| `royalauctions.limit.<n>` | — | Allow up to `<n>` active listings, overriding `max-per-player`; the highest granted wins |
+| `royalauctions.limit.<n>` | — | Allow up to `<n>` active listings, overriding `max-per-player`; the highest granted wins, also over a lower `max-per-level` |
 | `royalauctions.limit.unlimited` | — | No active-listing cap |
 | `royalauctions.admin` | `op` | `/ah reload`, `/ah category`, `/ah recovery`; no listing cap |
 
@@ -178,6 +181,11 @@ the text names. Add a level to match only that level, as a number or a Roman num
 enchantments and enchanted books both count; lore does not. Enchantment names of 3 letters or more
 match partially (`prot` finds every protection enchantment); shorter text only matches an exact id.
 
+**Seller and price.** Add `seller:Name`, `min:1m` or `max:5m` to a search, in any order, with or without
+other text: `diamond seller:Alex max:5m`. The seller is the exact name, ignoring case. The price is the one
+the browser shows, so an auction counts with its current bid; `k`, `m`, `b` and `t` work as they do for prices.
+The prices are in each listing's own currency.
+
 **Other languages.** The server only knows English names, so a search for what a French player sees
 (`casque`, `tranchant`) finds nothing by default. Copy Minecraft language files into
 `plugins/RoyalAuctions/lang/` and run `/ah reload`. For `fr_fr.json`: in a client's
@@ -190,6 +198,43 @@ seller are matched on that name, as before.
 column of `ra_listings` (added automatically). Listings created before this version are indexed once,
 in the background, about five seconds after startup; until that finishes, some of them may not show up
 in enchantment searches.
+
+---
+
+## Bidding
+
+A bid is paid at once and refunded when someone outbids it. A player who already leads and bids again only
+pays the difference; if the auction is lost or taken down later they get the whole bid back. If someone else
+outbid them in the meantime, the raise is refused instead of charging the whole bid.
+
+The bid screen and Manage Auctions list an auction's last bids (`bidding.history-lines`, 5 by default, 0 for
+none).
+
+With `confirmations.bid: false`, a click on the minimum bid in the second after it went up is not taken, so
+nobody pays a price they hadn't seen yet.
+
+Open menus stay up to date: the time left, the current bid and whether a listing is still up are refreshed
+every `menu-refresh-seconds` (1 by default, 0 to refresh only when a menu is opened). All open menus share one
+database read per refresh. In lists, the time counts down in steps of five seconds until the last five minutes.
+Listings never move to another slot while a menu is open.
+
+In a custom `gui/bid.yml` or `gui/confirm-bid.yml`, `%pay%` is what the bid costs the player now.
+
+---
+
+## Price hints
+
+The create, confirm and Buy It Now screens show its cheapest Buy It Now listing and its last sale in the same
+currency. Turn them off with `listings.price-hints: false`.
+
+Listings compare when their items are the same in everything but stack size and wear: enchantments, name, lore,
+variant and data stored by other plugins. An item with its own unique data (a kill counter, for example) has
+nothing to compare with. Prices are worked out per item and shown for the
+size of the stack at hand. A filled shulker box or bundle has no price. The last sale goes back as far as
+`closed-retention-days` keeps closed listings.
+
+**Upgrading.** Existing listings are indexed once in the background, about five seconds after startup.
+Until that finishes, no prices are shown.
 
 ---
 
@@ -386,15 +431,55 @@ With a RoyalSkyblock that has `blocked-features` (newer than 2026.52.0), a gamem
 is kept out of every action, not only out of the `/ah` command. `auctions.sell`, `auctions.bid`,
 `auctions.buy` and `auctions.collect` block one part.
 
-- Items and earnings wait in the collection until the player is on a profile that may collect.
-- Sale money and bid refunds are only paid while the player is online on such a profile, because a payment
+The auction house works per profile:
+
+- A listing, a bid and a purchase belong to the profile the player is on when they make it. The bought or
+  returned item, the sale money and a bid refund go to that profile, and can only be collected there.
+- `/ah collect` shows what this profile can collect, and tells the player what waits on their other profiles.
+- Manage Auctions and View Bids still show everything of the player's, and mark what is from another profile. A
+  player can't buy or bid on their own listings from another profile, and the listing limit is for all of them together.
+- A leader who raises their bid pays only the difference on the profile that leads. From another profile
+  they pay the whole bid, and the first one is refunded to its profile.
+- Listings, bids, items and money from before the update that added this have no profile: the player can collect
+  them on any profile that may use the auction house.
+- When a coop member leaves and RoyalSkyblock pays them out, their auctions move to the profile that is paid. If
+  the coop keeps their things instead, they go to the member who claims them.
+- What is still open when a profile is deleted stays with that profile. `/ah admin unbind <player> confirm` lets
+  the player collect it, and everything else of theirs, on any profile.
+- On a network, install RoyalSkyblock on every server with the auction house: one without it doesn't know
+  profiles, and hands a player everything of theirs. Install RoyalAuctions on every server with RoyalSkyblock
+  as well, or it misses a coop member being paid out there.
+- Without RoyalSkyblock, or with one older than 2026.52.0, nothing changes: everything belongs to the player.
+
+Payments and profile changes:
+
+- Sale money and bid refunds are only paid while the player is online on their profile, because a payment
   to someone offline would land on whichever profile they were last on. It arrives a few seconds after they
-  join or change profile.
+  join or change profile, or within a minute.
 - A player can't change profile while a bid, purchase, listing or claim of theirs is still going through.
 - Taking an item out of an inventory, or putting one in, counts as done once RoyalSkyblock has saved the
   profile, so a crash can't copy or lose it. If the save fails, the item is moved back.
 - After a payment RoyalSkyblock is asked to save as well, for economies that keep balances in the profile.
 - While RoyalSkyblock is installed but not running, nobody can use the auction house and payouts wait.
+
+## More listings by level
+
+With RoyalLevels installed, `listings.max-per-level` in `config.yml` lets players with a higher level have more
+listings. The highest level they have reached replaces `max-per-player`:
+
+```yaml
+listings:
+  max-per-player: 7
+  max-per-level:
+    10: 9
+    25: 12
+```
+
+A player who also has `royalauctions.limit.<n>` gets the larger of the two, and `-1` means unlimited. No levels are
+set by default, and an existing `config.yml` doesn't get the setting by itself. Listings above the limit, for example
+after changing to a RoyalSkyblock profile with a lower level, stay up; only new ones are refused. For a few seconds
+after joining, until their level has loaded, a player has the normal limit. `%royalauctions_max_listings%` shows the
+player's limit.
 
 ## Mayor fee discounts
 
@@ -467,6 +552,13 @@ listing ID, seller, buyer, price (before the sale tax), currency ID, item name a
 auction. It cannot be cancelled. A purchase whose acknowledgement a crash interrupted is reported
 when recovery finishes it, so key anything you record on the listing ID.
 
+### Listing, bid and expiry events
+
+`AuctionListedEvent`, `AuctionBidEvent` and `AuctionExpiredEvent`, in the same package, fire on the main
+thread of the server where it happened: once a listing is up, once a bid is paid and leads, and once a
+listing ends without a buyer. They can't be cancelled either, and like a sale they are reported when recovery
+finishes an interrupted exchange; one that finishes while the server is stopping is not reported. Each carries the listing, and so does `AuctionSoldEvent.listing()`.
+
 ### Refusing an action
 
 `com.mystipixel.royalauctions.api.AuctionPreActionEvent` fires on the main thread before a player lists,
@@ -488,7 +580,14 @@ getServer().getServicesManager().register(AuctionMenus.class, new MyMenus(), thi
 Build those menus with `com.mystipixel.royalauctions.api.AuctionHouse`, which RoyalAuctions
 registers once enabled: settings, listings, bids, collection and earnings, and the actions (buy, bid,
 withdraw, claim, sell) with the same checks, payments, journal and messages as the chest menus. Call
-it on the main thread; its callbacks run on the main thread.
+it on the main thread; its callbacks run on the main thread. `browse(Filter, …)` filters by category, rarity,
+auctions or Buy It Now and a search as players type it; `rarities()`, `bids(…)` and `prices(…)` give the rarity
+filter, an auction's bid history and what an item goes for.
+
+## Updating
+
+New settings are added to `config.yml` at startup after an update, with their comments. Your own lines are not changed,
+and the file from before is kept next to it as `config.yml.bak-<date>`.
 
 ## Storage
 
@@ -535,10 +634,13 @@ island servers all see the same listings, bids and collections.
   money ends up on the wrong server; use a network-wide economy such as RoyalBank.
 - **Keep the `categories/` files the same on every server.** A server that doesn't know a listing's
   category files it again by its own rules, and two servers with different rules keep refiling.
-- **Run this version or newer on every server.** An older build sharing the database still trades
-  safely, but it sweeps without the lease and never shows notices from other servers.
+- **Stop every server before updating, and update them all together.** An older build that keeps running on
+  the shared database doesn't know what a newer one stores, such as a bid's profile, and can leave items or
+  money where their owner can't collect them.
 - **A notice can rarely show twice** if a player switches servers at the moment it is delivered. It
   is never lost.
+- **Each server needs its own `server-id`.** Left empty, it is made up and kept in `server-id.txt`; don't copy
+  that file to another server. Two running servers with the same id are reported in the log.
 - **Keep the servers' clocks in sync** (NTP). Listing end times are written with the clock of the
   server that created or extended them.
 
@@ -585,6 +687,7 @@ All need `royalauctions.admin` and work from the console.
 | `/ah admin remove <id> delete confirm` | The same, but the item is deleted. Its data is written to the server log |
 | `/ah admin remove-all <player\|*> confirm` | Takes down every listing of a player, or of everyone, returning the items |
 | `/ah admin ban [item]` / `unban <item>` / `bans` | Items nobody may list, on top of `listings.banned-items`. Shared by servers on one database |
+| `/ah admin unbind <player> confirm` | With [RoyalSkyblock profiles](#royalskyblock-profiles-and-ironman): lets a player collect the items and money of all their profiles on any profile |
 
 A banned item is also refused inside a shulker box or bundle. Listings already up stay until removed.
 
@@ -600,6 +703,25 @@ A banned item is also refused inside a shulker box or bundle. Listings already u
 
 The command **must run as the player** (Citizens' default — `player: true`). `/ah` is player-only, so
 an NPC set to run it as console will just print "player only".
+
+---
+
+## Quests and battle passes (libreforge)
+
+With libreforge on the server, these triggers work in EcoQuests, EcoSkills, EcoBattlepass and every other
+plugin that uses it:
+
+| Trigger | Fires for |
+|---|---|
+| `auction_list` | A player whose listing went up |
+| `auction_bid` | A player whose bid was accepted |
+| `auction_sell` | The seller of a listing that sold |
+| `auction_buy` | The buyer of a listing, or the winner of an auction |
+
+`value` is the size of the stack, `alt_value` the price (for `auction_bid`, the bid), `text` the item's id
+(`minecraft:diamond`, `ecoitems:brazen_sword`) and `item` the item. They only fire while the player is online on
+the server where it happened, so a sale to someone offline doesn't count. A leader raising their own bid fires
+`auction_bid` with the whole new bid, so don't add up `alt_value` over several bids.
 
 ---
 

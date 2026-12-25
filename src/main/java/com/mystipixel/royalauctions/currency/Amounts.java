@@ -53,6 +53,31 @@ public final class Amounts {
         return (scale.isPresent() ? rounded(share, scale.getAsInt()) : share).doubleValue();
     }
 
+    /**
+     * A typed amount: {@code 1500}, {@code 1,500}, {@code 5k}, {@code 1.5m}, also {@code b} and {@code t}. Null
+     * when it isn't a positive number.
+     */
+    public static Double parse(String input) {
+        if (input == null) {
+            return null;
+        }
+        String s = input.trim().toLowerCase(java.util.Locale.ROOT).replace(",", "").replace("$", "");
+        if (s.isEmpty()) {
+            return null;
+        }
+        // decimal, so "1.001k" is exactly 1001, not 1000.9999999999999
+        int shift = "kmbt".indexOf(s.charAt(s.length() - 1)) + 1;
+        if (shift > 0) {
+            s = s.substring(0, s.length() - 1);
+        }
+        try {
+            double value = new BigDecimal(s).scaleByPowerOfTen(3 * shift).doubleValue();
+            return Double.isInfinite(value) || value <= 0 ? null : value;
+        } catch (NumberFormatException | ArithmeticException e) {
+            return null;
+        }
+    }
+
     /** Whether {@code amount} has no more than {@code scale} digits after the decimal point; any finite amount when the currency does not round. */
     public static boolean fits(double amount, int scale) {
         if (!Double.isFinite(amount)) {
