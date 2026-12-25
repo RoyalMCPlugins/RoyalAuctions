@@ -259,10 +259,10 @@ public final class AuctionService {
     }
     // As result, but a payment that was declined because the player has too little says so. Other currencies than
     // money don't tell what a player has.
-    private void paymentResult(Player player, UUID operation, ExternalEffectRunner.Result result, String currency,
+    private void paymentResult(Player player, UUID operation, ExternalEffectRunner.Result result, Action action, String currency,
                                double charge, Runnable tooLittle) {
         if (result == ExternalEffectRunner.Result.DECLINED && money(currency) && Players.isCurrent(player)
-                && vault.balance(player) < charge) tooLittle.run();
+                && !profiles.blocked(player.getUniqueId(), action) && vault.balance(player) < charge) tooLittle.run();
         else result(player, operation, result);
     }
     // Looked up again when the effect starts: a currency that left meanwhile declines instead of moving anything.
@@ -335,7 +335,7 @@ public final class AuctionService {
                 double charge = reserved.operation().charge();
                 effects.executeAsync(id, () -> debit(bidder, Action.BID, currency, charge, id), outcome -> {
                     finished.run();
-                    paymentResult(bidder, id, outcome, currency, charge, () -> tell(bidder, "bid.cannot-afford", "amount", format(currency, amount)));
+                    paymentResult(bidder, id, outcome, Action.BID, currency, charge, () -> tell(bidder, "bid.cannot-afford", "amount", format(currency, amount)));
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         Listing l = reserved.listing();
                         Component itemName = listedName(l);
@@ -367,7 +367,7 @@ public final class AuctionService {
                 UUID id = reserved.operation().id();
                 effects.executeAsync(id, () -> debit(buyer, Action.BUY, currency, reserved.operation().amount(), id), outcome -> {
                     finished.run();
-                    paymentResult(buyer, id, outcome, currency, reserved.operation().amount(), () -> tell(buyer, "buy.cannot-afford", "price", format(currency, reserved.operation().amount())));
+                    paymentResult(buyer, id, outcome, Action.BUY, currency, reserved.operation().amount(), () -> tell(buyer, "buy.cannot-afford", "price", format(currency, reserved.operation().amount())));
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         Listing l = reserved.listing();
                         sold(l, player, name, reserved.operation().amount());
@@ -568,7 +568,7 @@ public final class AuctionService {
                 UUID id = reserved.operation().id();
                 effects.executeAsync(id, () -> debit(seller, Action.SELL, currency, fee, id), outcome -> {
                     finished.run();
-                    paymentResult(seller, id, outcome, currency, fee, () -> tell(seller, "sell.cannot-afford-fee", "fee", format(currency, fee)));
+                    paymentResult(seller, id, outcome, Action.SELL, currency, fee, () -> tell(seller, "sell.cannot-afford-fee", "fee", format(currency, fee)));
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         messages.send(seller, "sell.success", itemName, "price", format(currency, price), "fee", format(currency, fee));
                         if (tax != null) messages.send(seller, "sell.tax-notice", "tax", taxText(tax, currency));
@@ -611,6 +611,7 @@ public final class AuctionService {
             if (value.equalsIgnoreCase("unlimited")) return -1;
             try { best = Math.max(best, Integer.parseInt(value)); } catch (NumberFormatException ignored) { }
         }
+        if (best != Integer.MIN_VALUE && best < 0) return -1;
         OptionalInt byLevel = config.maxAtLevel(levels.applyAsInt(seller));
         if (byLevel.isPresent()) {
             if (byLevel.getAsInt() < 0) return -1;

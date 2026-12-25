@@ -84,6 +84,10 @@ public final class PluginConfig {
 
         ConfigurationSection listings = section(c, "listings");
         this.maxPerPlayer = listings.getInt("max-per-player", 7);
+        if (listings.isSet("max-per-level") && !listings.isConfigurationSection("max-per-level")) {
+            plugin.getLogger().warning("Config warning: listings.max-per-level must have lines such as 10: 9 under it."
+                    + " It is ignored.");
+        }
         this.maxPerLevel = maxPerLevel(listings.getConfigurationSection("max-per-level"),
                 problem -> plugin.getLogger().warning("Config warning: " + problem));
         // Which categories may be listed at all. Empty = no restriction, which is the shipped
