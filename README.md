@@ -584,6 +584,11 @@ it on the main thread; its callbacks run on the main thread. `browse(Filter, …
 auctions or Buy It Now and a search as players type it; `rarities()`, `bids(…)` and `prices(…)` give the rarity
 filter, an auction's bid history and what an item goes for.
 
+## Updating
+
+New settings are added to `config.yml` at startup after an update, with their comments. Your own lines are not changed,
+and the file from before is kept next to it as `config.yml.bak-<date>`.
+
 ## Storage
 
 ```yaml
@@ -634,6 +639,8 @@ island servers all see the same listings, bids and collections.
   money where their owner can't collect them.
 - **A notice can rarely show twice** if a player switches servers at the moment it is delivered. It
   is never lost.
+- **Each server needs its own `server-id`.** Left empty, it is made up and kept in `server-id.txt`; don't copy
+  that file to another server. Two running servers with the same id are reported in the log.
 - **Keep the servers' clocks in sync** (NTP). Listing end times are written with the clock of the
   server that created or extended them.
 
