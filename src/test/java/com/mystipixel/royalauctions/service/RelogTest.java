@@ -288,6 +288,26 @@ class RelogTest {
         assertTrue(db.collectionItems(id).isEmpty());
         assertTrue(db.transactions().pending(50).isEmpty());
     }
+    // The save fails once the player was moved to another profile: that inventory isn't touched, staff decide.
+    private void onAnotherProfileWhenTheSaveFails() {
+        UUID apple = UUID.randomUUID(), berry = UUID.randomUUID(); UUID[] active = {apple};
+        Profiles profiles = mock(Profiles.class); service.profiles(profiles);
+        when(profiles.active(id)).thenAnswer(i -> active[0]);
+        service.saver(player -> { active[0] = berry; return java.util.concurrent.CompletableFuture.completedFuture(false); });
+    }
+    @Test void aFailedSaveNeverTakesAClaimBackFromAnotherProfile() throws Exception {
+        onAnotherProfileWhenTheSaveFails();
+        service.claimById(held, stored(id), () -> {});
+        verify(held.getInventory(), never()).removeItem(any(ItemStack[].class));
+        assertEquals(AuctionTransactions.State.APPLYING, db.transactions().pending(50).getFirst().state());
+    }
+    @Test void aFailedSaveNeverGivesACaptureBackToAnotherProfile() throws Exception {
+        onAnotherProfileWhenTheSaveFails();
+        when(held.getInventory().getItem(4)).thenReturn(item, (ItemStack) null);
+        service.capture(held, 4, item, collection -> {});
+        verify(held.getInventory(), never()).setItem(4, item);
+        assertEquals(AuctionTransactions.State.APPLYING, db.transactions().pending(50).getFirst().state());
+    }
     @Test void movedMoneyAsksForAProfileSave() throws Exception {
         List<UUID> saves = new ArrayList<>(); service.balanceSaver(saves::add);
         when(vault.deposit(any(), anyDouble())).thenReturn(true);

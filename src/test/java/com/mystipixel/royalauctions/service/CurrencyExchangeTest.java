@@ -535,6 +535,14 @@ class CurrencyExchangeTest {
         assertTrue(tokens.calls.isEmpty()); assertTrue(db.getListing(bin.id()).orElseThrow().isOpen());
         assertTrue(db.collectionItems(buyerId).isEmpty());
     }
+    @Test void aPayoutUnderWayHoldsAProfileChange() throws Exception {
+        var profiles = onProfile(); service.purchase(buyer, seed(ListingType.BIN, "tokens", 100), () -> {});
+        var answer = new CompletableFuture<Boolean>(); tokens.answers.add(answer);
+        service.recover(profiles.payable());
+        assertTrue(service.busy(sellerId));
+        answer.complete(true);
+        assertFalse(service.busy(sellerId));
+    }
     void due() throws Exception {
         try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
             s.executeUpdate("UPDATE ra_operations SET updated_at=0 WHERE state='READY'");

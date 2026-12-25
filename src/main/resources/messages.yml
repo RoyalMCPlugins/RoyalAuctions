@@ -140,6 +140,8 @@ away:
   # With listings.manual-earnings-collection on: the money waits in the collection.
   sold-waiting: "{prefix} &a✔ Sold &f{item}&a for &f{amount}&a — collect your earnings in &e/ah collect&a."
   outbid: "{prefix} &c⇧ Outbid on &f{item}&c — your &f{amount}&c was refunded."
+  # On a RoyalSkyblock server: the refund is paid while the player is on the profile that bid.
+  outbid-waiting: "{prefix} &c⇧ Outbid on &f{item}&c — your &f{amount}&c goes back to the profile that bid it."
   won: "{prefix} &6★ Won &f{item}&6 for &f{amount}&6 — claim it with &e/ah collect&6."
   # Staff took an auction or listing down (/ah admin remove).
   refunded: "{prefix} &eThe auction for &f{item} &ewas taken down. Your bid of &f{amount} &ewas refunded."

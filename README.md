@@ -447,7 +447,8 @@ The auction house works per profile:
 - What is still open when a profile is deleted stays with that profile. `/ah admin unbind <player> confirm` lets
   the player collect it, and everything else of theirs, on any profile.
 - On a network, install RoyalSkyblock on every server with the auction house: one without it doesn't know
-  profiles, and hands a player everything of theirs.
+  profiles, and hands a player everything of theirs. Install RoyalAuctions on every server with RoyalSkyblock
+  as well, or it misses a coop member being paid out there.
 - Without RoyalSkyblock, or with one older than 2026.52.0, nothing changes: everything belongs to the player.
 
 Payments and profile changes:
@@ -628,8 +629,9 @@ island servers all see the same listings, bids and collections.
   money ends up on the wrong server; use a network-wide economy such as RoyalBank.
 - **Keep the `categories/` files the same on every server.** A server that doesn't know a listing's
   category files it again by its own rules, and two servers with different rules keep refiling.
-- **Run this version or newer on every server.** An older build sharing the database still trades
-  safely, but it sweeps without the lease and never shows notices from other servers.
+- **Stop every server before updating, and update them all together.** An older build that keeps running on
+  the shared database doesn't know what a newer one stores, such as a bid's profile, and can leave items or
+  money where their owner can't collect them.
 - **A notice can rarely show twice** if a player switches servers at the moment it is delivered. It
   is never lost.
 - **Keep the servers' clocks in sync** (NTP). Listing end times are written with the clock of the

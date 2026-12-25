@@ -208,6 +208,7 @@ public final class OfflineEventNotifier implements Listener {
                     pointedAtCollect = true;
                 }
                 case OfflineEvent.OUTBID -> messages.send(player, "away.outbid", "item", item, "amount", amount);
+                case OfflineEvent.OUTBID_WAITING -> messages.send(player, "away.outbid-waiting", "item", item, "amount", amount);
                 case OfflineEvent.REFUND -> messages.send(player, "away.refunded", "item", item, "amount", amount);
                 case OfflineEvent.REMOVED -> {
                     messages.send(player, "away.removed", "item", item);

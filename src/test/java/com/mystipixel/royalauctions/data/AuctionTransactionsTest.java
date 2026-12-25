@@ -960,7 +960,9 @@ class AuctionTransactionsTest {
         complete(bidOn(outbid, alice, berry, 100, 100), true);
         assertEquals(berry, current(outbid).bidderProfile());
         complete(bidOn(outbid, bob, null, 120, 120), true);
-        assertEquals(berry, payout().profile()); assertNull(current(outbid).bidderProfile());
+        assertEquals(List.of(OfflineEvent.OUTBID_WAITING), db.peekEvents(alice).values().stream().map(OfflineEvent::type).toList());
+        complete(payout(), true); assertEquals(1, db.peekEvents(alice).size(), "told once");
+        assertNull(current(outbid).bidderProfile());
         tx.remove(outbid.id(), true);
         assertEquals(1, db.collectionItems(seller, apple).size()); assertTrue(db.collectionItems(seller, berry).isEmpty());
         assertNull(tx.pending(50).stream().filter(o -> o.player().equals(bob)).findFirst().orElseThrow().profile());
@@ -983,6 +985,8 @@ class AuctionTransactionsTest {
         assertNull(whole.raise()); assertEquals(150, whole.charge()); complete(whole, true);
         assertEquals(berry, current(l).bidderProfile());
         assertEquals(100, payout().amount()); assertEquals(apple, payout().profile());
+        complete(bidOn(l, bob, null, 200, 200), true); // still refunds berry
+        assertEquals(Set.of(apple, berry), payouts().stream().map(AuctionTransactions.Operation::profile).collect(java.util.stream.Collectors.toSet()));
     }
     Listing seedAuctionLedBy(UUID bidder, UUID profile) throws SQLException {
         var l = listOn(null, ListingType.AUCTION); complete(bidOn(l, bidder, profile, 100, 100), true); return l;
@@ -1049,6 +1053,8 @@ class AuctionTransactionsTest {
         assertEquals(1, db.collectionItems(bob, apple).size()); assertTrue(db.collectionItems(alice).isEmpty());
         assertEquals(1, tx.unclaimedEarnings(bob, apple).size()); assertTrue(tx.unclaimedEarnings(seller).isEmpty());
         assertEquals(bob, current(listed).sellerId()); assertEquals("Bob", current(listed).sellerName());
+        assertEquals(List.of(led.id()), db.activeListingsBidOnBy(bob).stream().map(Listing::id).toList());
+        assertEquals(new AuctionDatabase.HubCounts(1, 1, 1), db.hubCounts(bob));
         assertEquals(bob, current(led).topBidderId()); assertEquals(seller, current(other).sellerId());
     }
 

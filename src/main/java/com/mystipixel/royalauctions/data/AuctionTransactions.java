@@ -43,7 +43,7 @@ public final class AuctionTransactions {
     private volatile java.util.function.BooleanSupplier announceHeldSales = () -> false;
     /** Reads {@code listings.manual-earnings-collection}, so a reload applies to the next sale. */
     public void announceHeldSales(java.util.function.BooleanSupplier setting) { announceHeldSales = setting; }
-    /** Payout {@code expiry} marking a sale already announced to the seller when it settled. */
+    /** Payout {@code expiry} marking one the player was already told about when it became due. */
     static final long ANNOUNCED = 1;
     public AuctionTransactions(TxRunner runner) { this.runner = runner; this.source = runner.dataSource(); }
 
@@ -365,7 +365,7 @@ public final class AuctionTransactions {
                 update(c, "INSERT INTO ra_bids(listing_id,bidder_id,bidder_name,amount,created_at) VALUES (?,?,?,?,?)",
                         o.listing, o.player, o.playerName, o.amount, o.created);
                 // a leader raising their own bid only paid the difference, so nothing goes back
-                if (l.hasBids() && o.raise == null) payout(c, key("refund/" + o.id), l, l.topBidderId(), l.topBidderName(), l.bidderProfile(), l.currentBid(), "OUTBID");
+                if (l.hasBids() && o.raise == null) refundOutbid(c, key("refund/" + o.id), l, l.topBidderId(), l.topBidderName(), l.bidderProfile(), l.currentBid());
             }
             case BUY -> settle(c, listing(c, o.listing), o.player, o.playerName, o.profile, o.amount);
             case CREATE -> {
@@ -374,8 +374,8 @@ public final class AuctionTransactions {
             }
             case CLAIM -> update(c, "DELETE FROM ra_collection WHERE id=? AND owner_id=?", o.collection, o.player);
             case PAYOUT -> {
-                // a held sale was announced as SOLD_WAITING when it settled; collecting it is not news
-                if (!(o.expiry == ANNOUNCED && OfflineEvent.SOLD.equals(o.note))) {
+                // already announced: a held sale as SOLD_WAITING when it settled, a profile's refund as OUTBID_WAITING
+                if (o.expiry != ANNOUNCED) {
                     Listing l = listing(c, o.listing);
                     event(c, o.player, o.note, l.displayName(), o.amount, o.currency);
                 }
@@ -399,6 +399,11 @@ public final class AuctionTransactions {
         if (amount == 0) return;
         insert(c, new Operation(id, Kind.PAYOUT, State.READY, l.id(), null, player, name,
                 amount, expiry, System.currentTimeMillis(), 0, null, reason, l.currency(), null, profile));
+    }
+    // A refund for a profile may wait long for the player to be on it, and they should hear of it in time to bid again.
+    private static void refundOutbid(Connection c, UUID id, Listing l, UUID player, String name, UUID profile, double amount) throws SQLException {
+        payout(c, id, l, player, name, profile, amount, OfflineEvent.OUTBID, profile == null ? 0 : ANNOUNCED);
+        if (profile != null && amount > 0) event(c, player, OfflineEvent.OUTBID_WAITING, l.displayName(), amount, l.currency());
     }
     private void settle(Connection c, Listing l, UUID buyer, String name, UUID profile, double price) throws SQLException {
         double tax = taxTerms(c, l.id()).map(t -> t.taxOn(price)).orElse(0.0);
@@ -601,6 +606,9 @@ public final class AuctionTransactions {
                     + "(SELECT 1 FROM ra_operations o WHERE o.player_id=? AND o.state NOT IN ('DONE','READY') AND o.collection_id=ra_collection.id)", heir, former, profile, former);
             update(c, "UPDATE ra_listings SET seller_id=?,seller_name=? WHERE seller_id=? AND seller_profile=? AND status='ACTIVE'", heir, heirName, former, profile);
             update(c, "UPDATE ra_listings SET top_bidder_id=?,top_bidder_name=? WHERE status='ACTIVE' AND top_bidder_id=? AND bidder_profile=?", heir, heirName, former, profile);
+            // the bids they lead with now, so View Bids shows those auctions
+            update(c, "UPDATE ra_bids SET bidder_id=?,bidder_name=? WHERE bidder_id=? AND listing_id IN "
+                    + "(SELECT id FROM ra_listings WHERE status='ACTIVE' AND top_bidder_id=? AND bidder_profile=?)", heir, heirName, former, heir, profile);
             return null;
         });
     }

@@ -123,14 +123,15 @@ public final class AuctionService {
     // inventory: a crash in between leaves the exchange for /ah recovery instead of copying or losing the item.
     // A save that failed has the change taken back by undo (false when that isn't possible) and the exchange
     // declined; one that can't be taken back, or whose save never answers, is held too.
-    private CompletableFuture<Boolean> saved(Player player, java.util.function.BooleanSupplier undo) {
+    private CompletableFuture<Boolean> saved(Player player, UUID profile, java.util.function.BooleanSupplier undo) {
         CompletableFuture<Boolean> outcome = new CompletableFuture<>();
         save(player).whenComplete((ok, failure) -> {
             if (failure != null) { outcome.completeExceptionally(failure); return; }
             if (Boolean.TRUE.equals(ok)) { outcome.complete(true); return; }
             sync(() -> {
                 try {
-                    if (!Players.isCurrent(player) || player.isDead() || !undo.getAsBoolean())
+                    // on another profile by now, this is another inventory
+                    if (!Players.isCurrent(player) || player.isDead() || changed(player.getUniqueId(), profile) || !undo.getAsBoolean())
                         throw new IllegalStateException("The inventory of " + player.getName() + " could not be saved after an item moved");
                     plugin.getLogger().warning("The inventory of " + player.getName() + " could not be saved, so an auction item was moved back");
                     saver.apply(player);
@@ -350,6 +351,8 @@ public final class AuctionService {
                         if (reserved.operation().expiry() > l.expiresAt())
                             messages.send(bidder, "bid.extended", "seconds", String.valueOf(Math.max(1, (reserved.operation().expiry() - System.currentTimeMillis()) / 1000)));
                         if (money(currency)) econGuard.report(player, name, "bid", charge, false, l.sellerId(), l.sellerName(), l.displayName());
+                        // a refund that waits for another profile is announced before it is paid
+                        if (l.hasBids() && reserved.operation().raise() == null) eventReady.accept(l.topBidderId());
                         Player seller = Bukkit.getPlayer(l.sellerId());
                         if (seller != null) messages.send(seller, "bid.new-bid-seller", itemName, "amount", format(currency, amount), "bidder", name);
                         announce(new AuctionBidEvent(l.with(new BidState(ListingStatus.ACTIVE, amount, player, name, l.bidCount() + 1,
@@ -464,7 +467,7 @@ public final class AuctionService {
                     if (!Players.isCurrent(player) || profiles.blocked(owner, Action.SELL) || changed(owner, profile)
                             || !expected.equals(player.getInventory().getItem(slot))) return REFUSED;
                     player.getInventory().setItem(slot, null);
-                    return saved(player, () -> {
+                    return saved(player, profile, () -> {
                         ItemStack now = player.getInventory().getItem(slot);
                         if (now == null || now.isEmpty()) player.getInventory().setItem(slot, expected.clone());
                         else if (hasRoom(player, expected)) player.getInventory().addItem(expected.clone());
@@ -701,7 +704,7 @@ public final class AuctionService {
                     // A copy, because adding changes the amount of the stack it is given and the undo needs all of it.
                     if (!player.getInventory().addItem(item.clone()).isEmpty())
                         throw new IllegalStateException("Partial inventory delivery; reconcile " + r.operation().id());
-                    return saved(player, () -> player.getInventory().containsAtLeast(item, item.getAmount())
+                    return saved(player, profile, () -> player.getInventory().containsAtLeast(item, item.getAmount())
                             && player.getInventory().removeItem(item.clone()).isEmpty());
                 }, outcome -> {
                     finished.run();
@@ -1025,13 +1028,16 @@ public final class AuctionService {
     // Goes through the journal so a READY payout moves money at most once.
     private void pay(AuctionTransactions.Operation o, AuctionTransactions.PaymentContext context,
                      Consumer<ExternalEffectRunner.Result> then) {
+        Runnable[] finished = {() -> { }};
         effects.executeAsync(o.id(), () -> {
             // Never another currency: a payout whose currency is gone is declined and stays owed.
             AuctionCurrency provider = currencies.get(o.currency());
             // Nor to a profile that may not have it: declined, it waits until the player is on another one.
             if (provider == null || !profiles.payable(o.player(), o.profile())) return REFUSED;
+            finished[0] = started(o.player());
             return moved(o.player(), provider.deposit(o.player(), o.amount(), o.id()));
         }, outcome -> {
+            finished[0].run();
             if (outcome == ExternalEffectRunner.Result.COMPLETED) eventReady.accept(o.player());
             if (outcome == ExternalEffectRunner.Result.COMPLETED && money(o.currency())) {
                 boolean refund = OfflineEvent.OUTBID.equals(o.note()) || OfflineEvent.REFUND.equals(o.note());
