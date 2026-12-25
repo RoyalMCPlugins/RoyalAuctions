@@ -82,6 +82,9 @@ public final class BidsGui extends AuctionGui {
         lore.add("");
         lore.add(manager.t("ends-in", "time", manager.endsIn(listing)));
         lore.add("");
+        if (winning && manager.onOtherProfile(player, listing.bidderProfile())) {
+            lore.add(manager.t("other-profile"));
+        }
         lore.add(manager.t(winning && listing.status() == ListingStatus.SOLD ? "won" : !listing.isOpen() ? "listing-ended" : winning ? "winning" : "click-bid-again"));
         return GuiUtil.appendLore(manager.listingItem(listing), lore);
     }

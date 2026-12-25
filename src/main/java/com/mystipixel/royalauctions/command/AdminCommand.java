@@ -17,7 +17,7 @@ import java.util.stream.Stream;
 /** {@code /ah admin ...}: looking into a player's listings, taking listings down and banning items. */
 final class AdminCommand {
 
-    private static final List<String> SUBS = List.of("view", "remove", "remove-all", "ban", "unban", "bans");
+    private static final List<String> SUBS = List.of("view", "remove", "remove-all", "ban", "unban", "bans", "unbind");
 
     private final GuiManager gui;
     private final MessageManager messages;
@@ -60,6 +60,16 @@ final class AdminCommand {
                     if (seller != null) service.adminRemoveAll(sender, seller);
                 }
             }
+            case "unbind" -> {
+                if (args.length == 3) {
+                    messages.send(sender, "admin.unbind-confirm");
+                } else if (args.length != 4 || !args[3].equalsIgnoreCase("confirm")) {
+                    usage(sender);
+                } else {
+                    UUID player = seller(sender, args[2]);
+                    if (player != null) service.adminUnbind(sender, player, args[2]);
+                }
+            }
             case "ban" -> {
                 String key = args.length == 3 ? args[2] : args.length == 2 ? held(sender) : null;
                 if (key != null) service.adminBan(sender, key);
@@ -86,12 +96,12 @@ final class AdminCommand {
         Stream<String> options = switch (args.length) {
             case 2 -> SUBS.stream();
             case 3 -> switch (sub) {
-                case "view", "remove-all" -> Stream.concat(sub.equals("view") ? Stream.empty() : Stream.of("*"),
+                case "view", "remove-all", "unbind" -> Stream.concat(sub.equals("remove-all") ? Stream.of("*") : Stream.empty(),
                         Bukkit.getOnlinePlayers().stream().map(Player::getName));
                 case "unban" -> gui.service().banned().all().stream();
                 default -> Stream.empty();
             };
-            case 4 -> sub.equals("remove") ? Stream.of("return", "delete") : sub.equals("remove-all") ? Stream.of("confirm") : Stream.empty();
+            case 4 -> sub.equals("remove") ? Stream.of("return", "delete") : sub.equals("remove-all") || sub.equals("unbind") ? Stream.of("confirm") : Stream.empty();
             case 5 -> sub.equals("remove") && args[3].equalsIgnoreCase("delete") ? Stream.of("confirm") : Stream.empty();
             default -> Stream.empty();
         };

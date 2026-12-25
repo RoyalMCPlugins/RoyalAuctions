@@ -129,6 +129,8 @@ follow [the legacy receipt procedure](payment-recovery.md). Back up both journal
   `ra_workers`, and `ra_reconciliations`. Existing listings, collection items and bids remain readable.
   Raising a bid adds `ra_operations.raise_paid`, price hints add `ra_listings.price_key` and `quantity`
   (schema 7); bids placed before that keep their full refund.
+  RoyalSkyblock profiles add `seller_profile` and `bidder_profile` to `ra_listings` and `profile_id` to
+  `ra_collection` and `ra_operations` (schema 8). NULL, as in every older row, means the player on any profile.
   SQLite uses WAL and `synchronous=FULL`. MySQL auction tables must use InnoDB; startup refuses
   nontransactional tables instead of pretending rollback is safe.
 - Existing unresolved damage from an older version cannot be inferred or backfilled without an

@@ -470,4 +470,74 @@ class CurrencyExchangeTest {
         service.purchase(buyer, sold, () -> {});
         assertEquals(sold.id(), sales().getFirst().listing().id());
     }
+
+    // -- Profiles
+
+    // Everyone may do everything; who is on which profile is up to the test.
+    static final class OnProfile implements Profiles {
+        final Map<UUID, UUID> active = new HashMap<>();
+        @Override public boolean blocked(UUID player, com.mystipixel.royalauctions.api.AuctionPreActionEvent.Action action) { return false; }
+        @Override public UUID active(UUID player) { return active.get(player); }
+        @Override public Map<UUID, UUID> payable() { return new HashMap<>(active); }
+        @Override public boolean payable(UUID player, UUID profile) { return reaches(player, profile); }
+        @Override public CompletableFuture<Map<UUID, String>> names(UUID player) { return CompletableFuture.completedFuture(Map.of(apple, "Apple")); }
+        static final UUID apple = UUID.randomUUID(), berry = UUID.randomUUID();
+    }
+    OnProfile onProfile() {
+        var profiles = new OnProfile(); profiles.active.put(buyerId, OnProfile.apple); profiles.active.put(sellerId, OnProfile.apple);
+        service.profiles(profiles); return profiles;
+    }
+
+    @Test void moneyWaitsForTheProfileThatIsOwed() throws Exception {
+        var profiles = onProfile(); var auction = seed(ListingType.AUCTION, "tokens", 100);
+        service.placeBid(buyer, auction, 100, () -> {});
+        profiles.active.put(sellerId, OnProfile.berry);
+        Player other = player(UUID.randomUUID(), "other"); profiles.active.put(other.getUniqueId(), OnProfile.berry);
+        profiles.active.put(buyerId, OnProfile.berry);
+        service.placeBid(other, db.getListing(auction.id()).orElseThrow(), 200, () -> {});
+        service.recover(profiles.payable());
+        assertTrue(tokens.calls.stream().noneMatch(c -> c.startsWith("deposit")), tokens.calls.toString());
+        service.tellElsewhere(buyer);
+        verify(messages).send(eq(buyer), eq("collection.other-profile"), eq("profile"), eq("Apple"), eq("items"), eq("0"), eq("earnings"), any());
+        profiles.active.put(buyerId, OnProfile.apple); due();
+        service.recover(profiles.payable());
+        assertEquals("deposit " + buyerId + " 100.0", tokens.calls.getLast());
+    }
+
+    @Test void aPaymentRefusesAProfileThatIsNotOwed() throws Exception {
+        var profiles = onProfile(); var bin = seed(ListingType.BIN, "tokens", 100);
+        service.purchase(buyer, bin, () -> {});
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
+            s.executeUpdate("UPDATE ra_operations SET profile_id='" + OnProfile.berry + "',updated_at=0 WHERE state='READY'");
+        }
+        service.recover(null); // as if they changed profile after the list was read
+        assertTrue(tokens.calls.stream().noneMatch(c -> c.startsWith("deposit")));
+        assertEquals(AuctionTransactions.State.READY, db.transactions().pending(50).getFirst().state());
+    }
+
+    @Test void anotherProfileOfTheLeaderPaysTheWholeBid() throws Exception {
+        var profiles = onProfile(); var auction = seed(ListingType.AUCTION, "tokens", 100);
+        service.placeBid(buyer, auction, 100, () -> {});
+        var led = db.getListing(auction.id()).orElseThrow();
+        assertEquals(50, service.bidCharge(led, buyerId, 150));
+        profiles.active.put(buyerId, OnProfile.berry);
+        assertEquals(150, service.bidCharge(led, buyerId, 150));
+        service.placeBid(buyer, led, 150, () -> {});
+        assertEquals("withdraw " + buyerId + " 150.0", tokens.calls.getLast());
+        assertEquals(OnProfile.berry, db.getListing(auction.id()).orElseThrow().bidderProfile());
+    }
+
+    @Test void aForcedProfileChangeStopsThePurchaseBeforeTheCharge() throws Exception {
+        var profiles = onProfile(); var bin = seed(ListingType.BIN, "tokens", 100);
+        var moving = spy(profiles); service.profiles(moving);
+        when(moving.active(buyerId)).thenReturn(OnProfile.apple, OnProfile.berry);
+        service.purchase(buyer, bin, () -> {});
+        assertTrue(tokens.calls.isEmpty()); assertTrue(db.getListing(bin.id()).orElseThrow().isOpen());
+        assertTrue(db.collectionItems(buyerId).isEmpty());
+    }
+    void due() throws Exception {
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
+            s.executeUpdate("UPDATE ra_operations SET updated_at=0 WHERE state='READY'");
+        }
+    }
 }

@@ -69,6 +69,8 @@ buy:
 
 cancel:
   success: "{prefix}&aListing cancelled — the item is in your &f/ah collect&a."
+  # The listing was made on another RoyalSkyblock profile of the player's.
+  other-profile: "{prefix}&aListing cancelled — the item is in the &f/ah collect &aof the profile that listed it."
   not-yours: "{prefix}&cThat isn't your listing."
   gone: "{prefix}&cThat listing is no longer active."
   has-bids: "{prefix}&cYou can't cancel an auction that already has bids."
@@ -90,6 +92,9 @@ collection:
   # example an item that was being listed when the player left. Not sent when the "away" summary
   # below already points at /ah collect. Placeholders: {items} (number of items), {earnings} (money).
   waiting: "{prefix}&eYou have unclaimed items or earnings. Claim them with &f/ah collect&e."
+  # On /ah collect, one line for each other RoyalSkyblock profile of the player's where something waits.
+  # Placeholders: {profile}, {items} (number of items), {earnings} (money).
+  other-profile: "{prefix}&7On your profile &f{profile}&7: &f{items} &7item(s) and &f{earnings}&7. Switch to it to collect them."
 
 expiry:
   expired-notify: "{prefix}&e{count} &7of your listings expired and were returned to &f/ah collect&7."
@@ -173,6 +178,7 @@ exchange:
     already-pending: "An operation is already pending for this item or auction."
     listing-gone: "This listing no longer exists."
     collection-gone: "This collection item is no longer available."
+    other-profile: "This belongs to another of your profiles. Switch to it first."
     invalid-amount: "Invalid money amount."
     bid-closed: "This auction is no longer accepting your bid."
     bid-too-low: "The bid must meet the current minimum: {minimum}"
@@ -202,6 +208,7 @@ admin:
     - "&e/ah admin ban [item] &7- stop an item (default: the held one) from being listed"
     - "&e/ah admin unban <item> &7- allow it again"
     - "&e/ah admin bans &7- show banned items"
+    - "&e/ah admin unbind <player> confirm &7- let them collect items and money of all their profiles on any profile"
   view-header: "{prefix}&f{player}&e: {count} active listing(s), {items} item(s) in the collection. Page {page}/{pages}"
   # {ends} is UTC. Clicking the line fills in the remove command.
   view-entry: "&7- &f{item} &a{price} &7{type}, {bids} bid(s), ends {ends} &8{id}"
@@ -218,6 +225,8 @@ admin:
   not-banned: "{prefix}&e{item} is not banned."
   banned-in-config: "{prefix}&e{item} is banned in config.yml (listings.banned-items); remove it there."
   bans: "{prefix}&eBanned items: &f{items}"
+  unbind-confirm: "{prefix}&eTheir auction items and money, also those of a deleted profile, could then be collected on any profile. Repeat the command with &fconfirm&e."
+  unbound: "{prefix}&aReleased {count} item(s), payment(s) and listing(s) of &f{player}&a: they can collect them on any profile now."
   bans-none: "{prefix}&7No items are banned."
   # {reason} is one of exchange.reasons, or a database error.
   failed: "{prefix}&cThat didn't work: {reason}"
@@ -319,6 +328,10 @@ gui:
   top-bidder-badge: "&a&lTOP BIDDER"
   # An auction the player won while View Bids was open.
   won-badge: "&6&lWON"
+  # Manage Auctions and View Bids: listed or bid on from another RoyalSkyblock profile of the player's.
+  other-profile: "&8From another of your profiles: item and money go there"
+  # The bid screen, when that other profile leads the auction.
+  other-profile-leads: "&7Your other profile leads. It gets its bid back if you bid from this one."
   won: "&6You won! Claim it in &f/ah collect"
   outbid-badge: "&c&lOUTBID"
   winning: "&7You're winning this one."
