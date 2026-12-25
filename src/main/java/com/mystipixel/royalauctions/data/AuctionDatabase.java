@@ -39,7 +39,7 @@ public final class AuctionDatabase {
         SQLITE, MYSQL
     }
 
-    static final int SCHEMA_VERSION = 7;
+    static final int SCHEMA_VERSION = 8;
     private static final int CHUNK = 500;
     // A server that has not heartbeat for this long is gone; its row only mattered for /ah recovery.
     private static final long WORKER_RETENTION_MILLIS = 7L * 24 * 60 * 60 * 1000;
@@ -186,6 +186,16 @@ public final class AuctionDatabase {
                     addColumn(st, "ra_listings", "price_key", "VARCHAR(190)");
                     addColumn(st, "ra_listings", "quantity", "INT");
                     createIndex(st, "idx_ra_listings_price_key", "ra_listings(price_key, status, currency, sold_at)");
+                }
+            }
+            if (from < 8) {
+                try (Statement st = c.createStatement()) {
+                    // The RoyalSkyblock profile that listed, bid, bought or is owed. NULL = the player on any profile:
+                    // every row from before this, and every one made on a server without profiles.
+                    addColumn(st, "ra_listings", "seller_profile", "CHAR(36)");
+                    addColumn(st, "ra_listings", "bidder_profile", "CHAR(36)");
+                    addColumn(st, "ra_collection", "profile_id", "CHAR(36)");
+                    addColumn(st, "ra_operations", "profile_id", "CHAR(36)");
                 }
             }
         });
@@ -350,8 +360,8 @@ public final class AuctionDatabase {
     static void insertListing(Connection c, Listing l, ListingStatus status) throws SQLException {
         String sql = "INSERT INTO ra_listings "
                 + "(id,seller_id,seller_name,item_data,display_name,category,tier,type,price,"
-                + "current_bid,top_bidder_id,top_bidder_name,bid_count,created_at,expires_at,status,enchantments,currency,sort_price,price_key,quantity) "
-                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+                + "current_bid,top_bidder_id,top_bidder_name,bid_count,created_at,expires_at,status,enchantments,currency,sort_price,price_key,quantity,seller_profile,bidder_profile) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
         try (PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, l.id().toString());
             ps.setString(2, l.sellerId().toString());
@@ -374,6 +384,8 @@ public final class AuctionDatabase {
             ps.setDouble(19, l.hasBids() ? Math.max(l.price(), l.currentBid()) : l.price());
             ps.setString(20, l.priceKey());
             ps.setObject(21, l.priceKey() == null ? null : l.quantity());
+            ps.setString(22, l.sellerProfile() == null ? null : l.sellerProfile().toString());
+            ps.setString(23, l.bidderProfile() == null ? null : l.bidderProfile().toString());
             ps.executeUpdate();
         }
     }
@@ -626,7 +638,7 @@ public final class AuctionDatabase {
         try (Connection c = dataSource.getConnection()) {
             for (int from = 0; from < all.size(); from += CHUNK) {
                 List<UUID> chunk = all.subList(from, Math.min(all.size(), from + CHUNK));
-                String sql = "SELECT id,status,current_bid,top_bidder_id,top_bidder_name,bid_count,expires_at FROM ra_listings "
+                String sql = "SELECT id,status,current_bid,top_bidder_id,top_bidder_name,bid_count,expires_at,bidder_profile FROM ra_listings "
                         + "WHERE id IN (" + String.join(",", Collections.nCopies(chunk.size(), "?")) + ")";
                 try (PreparedStatement ps = c.prepareStatement(sql)) {
                     for (int i = 0; i < chunk.size(); i++) {
@@ -637,7 +649,7 @@ public final class AuctionDatabase {
                             String bidder = rs.getString("top_bidder_id");
                             out.put(UUID.fromString(rs.getString("id")), new BidState(ListingStatus.valueOf(rs.getString("status")),
                                     rs.getDouble("current_bid"), bidder == null ? null : UUID.fromString(bidder),
-                                    rs.getString("top_bidder_name"), rs.getInt("bid_count"), rs.getLong("expires_at")));
+                                    rs.getString("top_bidder_name"), rs.getInt("bid_count"), rs.getLong("expires_at"), uuid(rs.getString("bidder_profile"))));
                         }
                     }
                 }
@@ -1069,10 +1081,15 @@ public final class AuctionDatabase {
     }
 
     public List<CollectionItem> collectionItems(UUID ownerId) throws SQLException {
+        return collectionItems(ownerId, null);
+    }
+
+    /** {@code profile}: only what the owner may have on it; null for everything. */
+    public List<CollectionItem> collectionItems(UUID ownerId, UUID profile) throws SQLException {
         List<CollectionItem> out = new ArrayList<>();
-        String sql = "SELECT * FROM ra_collection WHERE owner_id=? ORDER BY created_at ASC";
+        String sql = "SELECT * FROM ra_collection WHERE owner_id=?" + REACHED + " ORDER BY created_at ASC";
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setString(1, ownerId.toString());
+            reachedBy(ps, ownerId, profile);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     out.add(mapCollection(rs));
@@ -1082,10 +1099,26 @@ public final class AuctionDatabase {
         return out;
     }
 
+    private static final String REACHED = " AND (? IS NULL OR profile_id IS NULL OR profile_id=?)";
+
+    private static void reachedBy(PreparedStatement ps, UUID owner, UUID profile) throws SQLException {
+        ps.setString(1, owner.toString());
+        ps.setString(2, profile == null ? null : profile.toString());
+        ps.setString(3, profile == null ? null : profile.toString());
+    }
+
+    private static UUID uuid(String text) {
+        return text == null ? null : UUID.fromString(text);
+    }
+
     public int countCollectionItems(UUID ownerId) throws SQLException {
+        return countCollectionItems(ownerId, null);
+    }
+
+    public int countCollectionItems(UUID ownerId, UUID profile) throws SQLException {
         try (Connection c = dataSource.getConnection();
-             PreparedStatement ps = c.prepareStatement("SELECT COUNT(*) FROM ra_collection WHERE owner_id=?")) {
-            ps.setString(1, ownerId.toString());
+             PreparedStatement ps = c.prepareStatement("SELECT COUNT(*) FROM ra_collection WHERE owner_id=?" + REACHED)) {
+            reachedBy(ps, ownerId, profile);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getInt(1) : 0;
             }
@@ -1115,7 +1148,9 @@ public final class AuctionDatabase {
                 rs.getString("enchantments"),
                 rs.getString("currency"),
                 rs.getString("price_key"),
-                rs.getInt("quantity"));
+                rs.getInt("quantity"),
+                uuid(rs.getString("seller_profile")),
+                uuid(rs.getString("bidder_profile")));
     }
 
     static CollectionItem mapCollection(ResultSet rs) throws SQLException {

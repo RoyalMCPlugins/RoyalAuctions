@@ -49,7 +49,7 @@ class OfflineEventNotifierTest {
         db = new AuctionDatabase(folder.toFile(), new YamlConfiguration(), Logger.getLogger("test")); db.init();
         when(vault.fractionalDigits()).thenReturn(-1);
         Currencies currencies = new Currencies(vault, config, messages, Logger.getLogger("test")); currencies.refresh(java.util.List.of());
-        notifier = new OfflineEventNotifier(plugin, db, messages, currencies, config, new Workers(plugin, Runnable::run));
+        notifier = new OfflineEventNotifier(plugin, db, messages, currencies, config, new Workers(plugin, Runnable::run), player -> null);
     }
 
     @AfterEach void close() { db.close(); bukkit.close(); }

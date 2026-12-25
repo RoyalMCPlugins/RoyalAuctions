@@ -16,6 +16,8 @@ public record OfflineEvent(String type, String item, double amount, long created
     /** Sold with manual earnings collection on: the money waits in the collection. */
     public static final String SOLD_WAITING = "SOLD_WAITING";
     public static final String OUTBID = "OUTBID";
+    /** Outbid, and the bid goes back to the RoyalSkyblock profile that paid it once the player is on it. */
+    public static final String OUTBID_WAITING = "OUTBID_WAITING";
     /** Staff took down an auction the player was leading; their bid came back. */
     public static final String REFUND = "REFUND";
     /** Staff took down the player's listing; the item is in the collection. */

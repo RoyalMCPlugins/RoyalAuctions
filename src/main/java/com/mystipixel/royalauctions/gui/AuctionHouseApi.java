@@ -205,6 +205,11 @@ public final class AuctionHouseApi implements AuctionHouse {
     }
 
     @Override
+    public double bidCharge(Player bidder, AuctionListing shown, double amount) {
+        return menus.service().bidCharge(own(shown), bidder.getUniqueId(), amount);
+    }
+
+    @Override
     public void bid(Player bidder, AuctionListing shown, double amount, Runnable done) {
         if (unreadable(bidder, own(shown), done)) return;
         menus.service().placeBid(bidder, own(shown), amount, done);

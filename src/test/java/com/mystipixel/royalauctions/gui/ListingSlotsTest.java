@@ -69,7 +69,7 @@ class ListingSlotsTest {
     @Test
     void newBidsRedrawTheirSlotAndClicksGetThem() {
         UUID bidder = UUID.randomUUID();
-        var bid = new BidState(ListingStatus.ACTIVE, 150, bidder, "Bidder", 1, auction.expiresAt());
+        var bid = new BidState(ListingStatus.ACTIVE, 150, bidder, "Bidder", 1, auction.expiresAt(), null);
         slots.update(Map.of(auction.id(), bid));
         slots.update(Map.of(auction.id(), bid));
         drawn(3, 2);

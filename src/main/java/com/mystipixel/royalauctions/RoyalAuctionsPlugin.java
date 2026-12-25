@@ -212,7 +212,18 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         service.balanceSaver(skyblockSave::saveNow);
         SkyblockProfiles profiles = new SkyblockProfiles(this,
                 player -> service.busy(player.getUniqueId()) ? messages.text("exchange.finish-first") : null,
-                player -> guiManager.leaveCreateSession(player));
+                player -> guiManager.leaveProfile(player),
+                new SkyblockProfiles.Changes() {
+                    @Override
+                    public void moved(java.util.UUID player, java.util.UUID from, java.util.UUID to) {
+                        service.profileMoved(player, from, to);
+                    }
+
+                    @Override
+                    public void claimed(java.util.UUID former, java.util.UUID profile, org.bukkit.entity.Player heir) {
+                        service.profileClaimed(former, profile, heir);
+                    }
+                });
         service.profiles(profiles);
         getServer().getPluginManager().registerEvents(profiles, this);
         profiles.connect();
@@ -228,7 +239,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
                 new com.mystipixel.royalauctions.gui.AuctionHouseApi(guiManager), this, ServicePriority.Normal);
 
         getServer().getPluginManager().registerEvents(new AuctionGuiListener(guiManager), this);
-        var notifier = new OfflineEventNotifier(this, database, messages, currencies, config, workers);
+        var notifier = new OfflineEventNotifier(this, database, messages, currencies, config, workers, service::profile);
         getServer().getPluginManager().registerEvents(notifier, this);
         service.eventNotifier(notifier::notifyOnline);
         service.lease(database.lease(serverId));

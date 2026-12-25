@@ -165,8 +165,14 @@ public interface AuctionHouse {
     void buy(Player buyer, AuctionListing shown, Runnable done);
 
     /**
-     * Bids on an auction. A bidder who already leads only pays the difference; one who was outbid since
-     * {@code shown} was read is refused, so nobody pays more than it told them.
+     * What a bid of {@code amount} costs the player now: the whole bid, or only the difference when they already
+     * lead. A leader on another RoyalSkyblock profile than the one that bid pays it all, and that one is refunded.
+     */
+    double bidCharge(Player bidder, AuctionListing shown, double amount);
+
+    /**
+     * Bids on an auction and takes {@link #bidCharge}. A leader who was outbid since {@code shown} was read is
+     * refused, so nobody pays more than it told them.
      */
     void bid(Player bidder, AuctionListing shown, double amount, Runnable done);
 

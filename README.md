@@ -431,10 +431,31 @@ With a RoyalSkyblock that has `blocked-features` (newer than 2026.52.0), a gamem
 is kept out of every action, not only out of the `/ah` command. `auctions.sell`, `auctions.bid`,
 `auctions.buy` and `auctions.collect` block one part.
 
-- Items and earnings wait in the collection until the player is on a profile that may collect.
-- Sale money and bid refunds are only paid while the player is online on such a profile, because a payment
+The auction house works per profile:
+
+- A listing, a bid and a purchase belong to the profile the player is on when they make it. The bought or
+  returned item, the sale money and a bid refund go to that profile, and can only be collected there.
+- `/ah collect` shows what this profile can collect, and tells the player what waits on their other profiles.
+- Manage Auctions and View Bids still show everything of the player's, and mark what is from another profile. A
+  player can't buy or bid on their own listings from another profile, and the listing limit is for all of them together.
+- A leader who raises their bid pays only the difference on the profile that leads. From another profile
+  they pay the whole bid, and the first one is refunded to its profile.
+- Listings, bids, items and money from before the update that added this have no profile: the player can collect
+  them on any profile that may use the auction house.
+- When a coop member leaves and RoyalSkyblock pays them out, their auctions move to the profile that is paid. If
+  the coop keeps their things instead, they go to the member who claims them.
+- What is still open when a profile is deleted stays with that profile. `/ah admin unbind <player> confirm` lets
+  the player collect it, and everything else of theirs, on any profile.
+- On a network, install RoyalSkyblock on every server with the auction house: one without it doesn't know
+  profiles, and hands a player everything of theirs. Install RoyalAuctions on every server with RoyalSkyblock
+  as well, or it misses a coop member being paid out there.
+- Without RoyalSkyblock, or with one older than 2026.52.0, nothing changes: everything belongs to the player.
+
+Payments and profile changes:
+
+- Sale money and bid refunds are only paid while the player is online on their profile, because a payment
   to someone offline would land on whichever profile they were last on. It arrives a few seconds after they
-  join or change profile.
+  join or change profile, or within a minute.
 - A player can't change profile while a bid, purchase, listing or claim of theirs is still going through.
 - Taking an item out of an inventory, or putting one in, counts as done once RoyalSkyblock has saved the
   profile, so a crash can't copy or lose it. If the save fails, the item is moved back.
@@ -608,8 +629,9 @@ island servers all see the same listings, bids and collections.
   money ends up on the wrong server; use a network-wide economy such as RoyalBank.
 - **Keep the `categories/` files the same on every server.** A server that doesn't know a listing's
   category files it again by its own rules, and two servers with different rules keep refiling.
-- **Run this version or newer on every server.** An older build sharing the database still trades
-  safely, but it sweeps without the lease and never shows notices from other servers.
+- **Stop every server before updating, and update them all together.** An older build that keeps running on
+  the shared database doesn't know what a newer one stores, such as a bid's profile, and can leave items or
+  money where their owner can't collect them.
 - **A notice can rarely show twice** if a player switches servers at the moment it is delivered. It
   is never lost.
 - **Keep the servers' clocks in sync** (NTP). Listing end times are written with the clock of the
@@ -658,6 +680,7 @@ All need `royalauctions.admin` and work from the console.
 | `/ah admin remove <id> delete confirm` | The same, but the item is deleted. Its data is written to the server log |
 | `/ah admin remove-all <player\|*> confirm` | Takes down every listing of a player, or of everyone, returning the items |
 | `/ah admin ban [item]` / `unban <item>` / `bans` | Items nobody may list, on top of `listings.banned-items`. Shared by servers on one database |
+| `/ah admin unbind <player> confirm` | With [RoyalSkyblock profiles](#royalskyblock-profiles-and-ironman): lets a player collect the items and money of all their profiles on any profile |
 
 A banned item is also refused inside a shulker box or bundle. Listings already up stay until removed.
 

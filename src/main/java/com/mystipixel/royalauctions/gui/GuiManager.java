@@ -3,6 +3,7 @@ package com.mystipixel.royalauctions.gui;
 import com.mystipixel.royalauctions.api.AuctionCurrency;
 import com.mystipixel.royalauctions.api.AuctionMenus;
 import com.mystipixel.royalauctions.api.AuctionPreActionEvent.Action;
+import com.mystipixel.royalauctions.data.AuctionTransactions;
 import com.mystipixel.royalauctions.data.CollectionItem;
 import com.mystipixel.royalauctions.category.CategoryManager;
 import com.mystipixel.royalauctions.config.PluginConfig;
@@ -171,8 +172,14 @@ public final class GuiManager {
         playOpen(player, "bid");
     }
 
+    /** Whether what belongs to {@code profile} goes to another profile than the one the player is on. */
+    public boolean onOtherProfile(Player player, UUID profile) {
+        return !AuctionTransactions.reaches(service.profile(player.getUniqueId()), profile);
+    }
+
     public void openCollection(Player player) {
         openCollection(player, 0);
+        service.tellElsewhere(player);
     }
 
     // Re-reads the listing so the bid screen offers the current minimum bid, not the one captured earlier.
@@ -470,10 +477,12 @@ public final class GuiManager {
         service.deliver(player, id, () -> { if (Players.isCurrent(player)) openCreate(player); });
     }
     /**
-     * The player is changing profile: the item in the create screen stays in the collection, because the menu
+     * The player is changing profile: a prompt waiting for text, such as a bid, is called off, and the item in the create screen stays in the collection, because the menu
      * closing would hand it to the profile they are going to.
      */
-    public void leaveCreateSession(Player player) {
+    public void leaveProfile(Player player) {
+        ticket(player);
+        textInput.cancel(player);
         CreateSession s = createSessions.remove(player.getUniqueId());
         if (s != null && s.collectionId() != null) messages.send(player, "collection.waiting");
     }
