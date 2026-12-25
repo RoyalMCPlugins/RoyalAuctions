@@ -85,10 +85,14 @@ public final class AuctionService {
     private volatile int activeCache;
     private Consumer<UUID> eventReady = id -> {};
     private volatile Lease lease;
+    private final VaultHook vault;
+    private java.util.function.ToIntFunction<Player> levels = player -> -1;
 
     public void eventNotifier(Consumer<UUID> notifier) { this.eventReady = notifier; }
     public void profiles(Profiles profiles) { this.profiles = profiles; }
     public void saver(java.util.function.Function<Player, CompletableFuture<Boolean>> saver) { this.saver = saver; }
+    /** Where a player's level comes from; negative when there is none. */
+    public void levels(java.util.function.ToIntFunction<Player> levels) { this.levels = levels; }
     public void balanceSaver(Consumer<UUID> saver) { this.balanceSaver = saver; }
 
     /** Whether an exchange of this player's is still under way. Main thread. */
@@ -194,7 +198,7 @@ public final class AuctionService {
                           CategoryManager categories, com.mystipixel.royalauctions.tier.TierManager tiers,
                           MessageManager messages, com.mystipixel.royalauctions.hooks.EconGuardHook econGuard,
                           Workers workers) {
-        this.plugin = plugin; this.db = db; this.transactions = db.transactions(); this.currencies = currencies;
+        this.plugin = plugin; this.db = db; this.transactions = db.transactions(); this.vault = vault; this.currencies = currencies;
         this.config = config; this.categories = categories; this.tiers = tiers;
         this.messages = messages; this.econGuard = econGuard; this.workers = workers;
         transactions.announceHeldSales(config::manualEarnings);
@@ -252,6 +256,14 @@ public final class AuctionService {
             tell(player, "exchange.pending", "operation", operation.toString());
         else if (result == ExternalEffectRunner.Result.DECLINED)
             tell(player, "exchange.declined");
+    }
+    // As result, but a payment that was declined because the player has too little says so. Other currencies than
+    // money don't tell what a player has.
+    private void paymentResult(Player player, UUID operation, ExternalEffectRunner.Result result, Action action, String currency,
+                               double charge, Runnable tooLittle) {
+        if (result == ExternalEffectRunner.Result.DECLINED && money(currency) && Players.isCurrent(player)
+                && !profiles.blocked(player.getUniqueId(), action) && vault.balance(player) < charge) tooLittle.run();
+        else result(player, operation, result);
     }
     // Looked up again when the effect starts: a currency that left meanwhile declines instead of moving anything.
     // So does a profile that may not do this, entered since the player asked.
@@ -323,7 +335,7 @@ public final class AuctionService {
                 double charge = reserved.operation().charge();
                 effects.executeAsync(id, () -> debit(bidder, Action.BID, currency, charge, id), outcome -> {
                     finished.run();
-                    result(bidder, id, outcome);
+                    paymentResult(bidder, id, outcome, Action.BID, currency, charge, () -> tell(bidder, "bid.cannot-afford", "amount", format(currency, amount)));
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         Listing l = reserved.listing();
                         Component itemName = listedName(l);
@@ -355,7 +367,7 @@ public final class AuctionService {
                 UUID id = reserved.operation().id();
                 effects.executeAsync(id, () -> debit(buyer, Action.BUY, currency, reserved.operation().amount(), id), outcome -> {
                     finished.run();
-                    result(buyer, id, outcome);
+                    paymentResult(buyer, id, outcome, Action.BUY, currency, reserved.operation().amount(), () -> tell(buyer, "buy.cannot-afford", "price", format(currency, reserved.operation().amount())));
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         Listing l = reserved.listing();
                         sold(l, player, name, reserved.operation().amount());
@@ -556,7 +568,7 @@ public final class AuctionService {
                 UUID id = reserved.operation().id();
                 effects.executeAsync(id, () -> debit(seller, Action.SELL, currency, fee, id), outcome -> {
                     finished.run();
-                    result(seller, id, outcome);
+                    paymentResult(seller, id, outcome, Action.SELL, currency, fee, () -> tell(seller, "sell.cannot-afford-fee", "fee", format(currency, fee)));
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         messages.send(seller, "sell.success", itemName, "price", format(currency, price), "fee", format(currency, fee));
                         if (tax != null) messages.send(seller, "sell.tax-notice", "tax", taxText(tax, currency));
@@ -585,7 +597,8 @@ public final class AuctionService {
 
     /**
      * Active-listing cap: unlimited for admins, else the highest {@code royalauctions.limit.<n>}
-     * ({@code royalauctions.limit.unlimited} lifts it), else {@code max-per-player}. Negative = unlimited.
+     * ({@code royalauctions.limit.unlimited} lifts it) or what {@code max-per-level} allows at the player's level,
+     * whichever is more, else {@code max-per-player}. Negative = unlimited. Main thread.
      */
     public int listingLimit(Player seller) {
         if (seller.hasPermission("royalauctions.admin")) return -1;
@@ -597,6 +610,12 @@ public final class AuctionService {
             String value = permission.substring(prefix.length());
             if (value.equalsIgnoreCase("unlimited")) return -1;
             try { best = Math.max(best, Integer.parseInt(value)); } catch (NumberFormatException ignored) { }
+        }
+        if (best != Integer.MIN_VALUE && best < 0) return -1;
+        OptionalInt byLevel = config.maxAtLevel(levels.applyAsInt(seller));
+        if (byLevel.isPresent()) {
+            if (byLevel.getAsInt() < 0) return -1;
+            best = Math.max(best, byLevel.getAsInt());
         }
         int limit = best == Integer.MIN_VALUE ? config.maxPerPlayer() : best;
         return limit < 0 ? -1 : limit;

@@ -43,7 +43,7 @@ Part of a suite with [RoyalBank](https://github.com/RoyalMCPlugins/RoyalBank),
 |---|---|
 | **Server** | Paper 26.2 or newer (Java 25) |
 | **Required** | Vault **and an economy provider** (EssentialsX, CMI, an EcoBits currency with `vault: true`, …) |
-| **Optional** | eco suite, PlaceholderAPI, EconGuard, Citizens, RoyalMayors |
+| **Optional** | eco suite, PlaceholderAPI, EconGuard, Citizens, RoyalMayors, RoyalLevels |
 
 The eco suite is entirely optional. Without it you lose custom-item categorisation and the tier
 filter; everything else works, and the plugin never touches an eco class.
@@ -85,7 +85,7 @@ command's tab completion and apply on restart.
 |---|---|---|
 | `royalauctions.use` | `true` | Open and browse |
 | `royalauctions.sell` | `true` | List items (checked on every way into the create menu, not only `/ah sell`) |
-| `royalauctions.limit.<n>` | — | Allow up to `<n>` active listings, overriding `max-per-player`; the highest granted wins |
+| `royalauctions.limit.<n>` | — | Allow up to `<n>` active listings, overriding `max-per-player`; the highest granted wins, also over a lower `max-per-level` |
 | `royalauctions.limit.unlimited` | — | No active-listing cap |
 | `royalauctions.admin` | `op` | `/ah reload`, `/ah category`, `/ah recovery`; no listing cap |
 
@@ -440,6 +440,25 @@ is kept out of every action, not only out of the `/ah` command. `auctions.sell`,
   profile, so a crash can't copy or lose it. If the save fails, the item is moved back.
 - After a payment RoyalSkyblock is asked to save as well, for economies that keep balances in the profile.
 - While RoyalSkyblock is installed but not running, nobody can use the auction house and payouts wait.
+
+## More listings by level
+
+With RoyalLevels installed, `listings.max-per-level` in `config.yml` lets players with a higher level have more
+listings. The highest level they have reached replaces `max-per-player`:
+
+```yaml
+listings:
+  max-per-player: 7
+  max-per-level:
+    10: 9
+    25: 12
+```
+
+A player who also has `royalauctions.limit.<n>` gets the larger of the two, and `-1` means unlimited. No levels are
+set by default, and an existing `config.yml` doesn't get the setting by itself. Listings above the limit, for example
+after changing to a RoyalSkyblock profile with a lower level, stay up; only new ones are refused. For a few seconds
+after joining, until their level has loaded, a player has the normal limit. `%royalauctions_max_listings%` shows the
+player's limit.
 
 ## Mayor fee discounts
 

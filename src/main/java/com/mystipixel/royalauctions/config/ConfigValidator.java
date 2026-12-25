@@ -1,5 +1,6 @@
 package com.mystipixel.royalauctions.config;
 
+import com.mystipixel.royalauctions.hooks.LevelsHook;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /**
@@ -49,11 +50,14 @@ public final class ConfigValidator {
             warn("listings.max-price (" + config.maxPrice() + ") is below listings.min-price ("
                     + config.minPrice() + "); no price would ever be valid.");
         }
-        if (config.maxPerPlayer() == 0) {
+        if (config.maxPerPlayer() == 0 && config.maxPerLevel().isEmpty()) {
             warn("listings.max-per-player is 0; nobody can create a listing. Use -1 for unlimited.");
         } else if (config.maxPerPlayer() < -1) {
             warn("listings.max-per-player is " + config.maxPerPlayer() + "; any negative value means unlimited."
                     + " Use -1 to say so explicitly.");
+        }
+        if (!config.maxPerLevel().isEmpty() && !LevelsHook.installed()) {
+            warn("listings.max-per-level is set, but RoyalLevels is not installed. It is ignored.");
         }
         if (config.bidMinIncrement() <= 0) {
             warn("bidding.min-increment is <= 0; bids could be raised by nothing.");
