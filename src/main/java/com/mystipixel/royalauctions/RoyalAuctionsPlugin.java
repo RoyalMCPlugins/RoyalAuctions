@@ -21,6 +21,8 @@ import com.mystipixel.royalauctions.service.AuctionService;
 import com.mystipixel.royalauctions.service.OfflineEventNotifier;
 import com.mystipixel.royalauctions.service.Workers;
 import com.mystipixel.royalauctions.util.CommandAlias;
+import com.mystipixel.royalcommon.storage.DuplicateServerCheck;
+import com.mystipixel.royalcommon.config.MissingKeys;
 import com.mystipixel.royalcommon.storage.ServerId;
 import net.milkbowl.vault.economy.Economy;
 import org.bukkit.event.EventHandler;
@@ -36,6 +38,7 @@ import org.bukkit.enchantments.Enchantment;
 import java.io.File;
 import java.io.IOException;
 import java.time.Duration;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -82,6 +85,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
     private BukkitTask menuTask;
     // longer than the daily period, so the server that pruned last keeps the job; another takes it over a day
     // after that server stops
+    private static final long SERVER_ID_CHECK_TICKS = 30 * 20L;
     private static final Duration PRUNE_LEASE = Duration.ofHours(25);
     private BukkitTask eventPollTask;
     private String serverId;
@@ -106,6 +110,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
     public void onEnable() {
         try {
             configFile.load();
+            addNewSettings();
         } catch (BadYamlException e) {
             // never on the shipped defaults instead: those would open an empty SQLite auction house beside a MySQL one
             Startup.fail(this, "Could not read the configuration", e);
@@ -249,6 +254,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
             eventPollTask = getServer().getScheduler().runTaskTimer(this, () -> notifier.pollOnline(
                     getServer().getOnlinePlayers().stream().map(org.bukkit.entity.Player::getUniqueId).toList()), period, period);
             getLogger().info("Sharing the auction database as server " + serverId + ".");
+            watchForSameServerId();
         }
 
         AuctionCommand command = new AuctionCommand(this, guiManager, messages);
@@ -399,6 +405,27 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         if (database != null) {
             database.close();
         }
+    }
+
+    // currencies and tier icons are the server's own lists
+    private void addNewSettings() {
+        MissingKeys missing = MissingKeys.in(configFile).keepAsIs("currencies").leaveOut("tiers.icons");
+        if (getConfig().isSet("expiry-sweep-minutes")) {
+            missing.leaveOut("expiry-sweep-seconds");   // it would replace the interval the server set
+        }
+        missing.applyAndLog();
+    }
+
+    // A copied server folder brings its server-id.txt along, and both servers would then hold the same leases.
+    private void watchForSameServerId() {
+        DuplicateServerCheck check = database.duplicateServerCheck(serverId);
+        getServer().getScheduler().runTaskTimer(this, () -> workers.async(() -> {
+            try {
+                check.beat();
+            } catch (SQLException e) {
+                getLogger().log(Level.WARNING, "Could not check for a second server with this server's id", e);
+            }
+        }), 20L, SERVER_ID_CHECK_TICKS);
     }
 
     private void scheduleExpiryTask() {

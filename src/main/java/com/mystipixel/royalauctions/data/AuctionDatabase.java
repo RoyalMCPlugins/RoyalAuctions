@@ -1,5 +1,8 @@
 package com.mystipixel.royalauctions.data;
 
+import com.mystipixel.royalcommon.storage.DuplicateServerCheck;
+import com.mystipixel.royalcommon.storage.DatabaseSettings;
+import com.mystipixel.royalcommon.storage.Database;
 import com.mystipixel.royalcommon.storage.Dialect;
 import com.mystipixel.royalcommon.storage.Lease;
 import com.mystipixel.royalcommon.storage.SchemaVersion;
@@ -41,6 +44,7 @@ public final class AuctionDatabase {
 
     static final int SCHEMA_VERSION = 8;
     private static final int CHUNK = 500;
+    private static final int LOCK_WAIT_SECONDS = 10;
     // A server that has not heartbeat for this long is gone; its row only mattered for /ah recovery.
     private static final long WORKER_RETENTION_MILLIS = 7L * 24 * 60 * 60 * 1000;
 
@@ -49,7 +53,7 @@ public final class AuctionDatabase {
     private final Logger logger;
 
     private Type type;
-    private HikariDataSource dataSource;
+    HikariDataSource dataSource;
     private TxRunner runner;
     private AuctionTransactions transactions;
 
@@ -75,13 +79,15 @@ public final class AuctionDatabase {
             String host = my.getString("host", "localhost");
             int port = my.getInt("port", 3306);
             String database = my.getString("database", "royalauctions");
-            String props = my.getString("properties", "useSSL=false");
+            String props = my.getString("properties", DatabaseSettings.DEFAULT_MYSQL_PROPERTIES);
             registerDriver("com.mysql.cj.jdbc.Driver");
             hikari.setJdbcUrl("jdbc:mysql://" + host + ":" + port + "/" + database + "?" + props);
             hikari.setDriverClassName("com.mysql.cj.jdbc.Driver");
             hikari.setUsername(my.getString("username", "root"));
             hikari.setPassword(my.getString("password", ""));
             hikari.setMaximumPoolSize(Math.max(1, my.getInt("pool-size", 10)));
+            // a server that hangs in the middle of a save must not hold up this one for InnoDB's 50 seconds
+            hikari.setConnectionInitSql(Database.lockWaitSql(LOCK_WAIT_SECONDS));
         } else {
             if (!dataFolder.exists() && !dataFolder.mkdirs()) {
                 logger.warning("Could not create plugin data folder: " + dataFolder);
@@ -104,6 +110,7 @@ public final class AuctionDatabase {
             }
             runner = new TxRunner(dataSource);
             transactions = new AuctionTransactions(runner);
+            if (type == Type.MYSQL) duplicateServerCheck("").createTable();
             migrate();
             transactions.init();
         } catch (SQLException | RuntimeException e) {
@@ -208,6 +215,11 @@ public final class AuctionDatabase {
     /** A lease on this database, for the jobs only one server should run (expiry and pruning). */
     public Lease lease(String serverId) {
         return new Lease(runner, "ra", serverId);
+    }
+
+    /** Reports another running server that uses the same server id, as a copied server folder does. */
+    public DuplicateServerCheck duplicateServerCheck(String serverId) {
+        return new DuplicateServerCheck(runner, "ra", serverId, logger);
     }
 
     private void registerDriver(String driverClass) {
