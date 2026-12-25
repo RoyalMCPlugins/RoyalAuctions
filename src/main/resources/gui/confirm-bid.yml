@@ -1,5 +1,6 @@
 # Confirm Bid. Shown before a bid is placed (disable with confirmations.bid: false in config.yml).
-# Placeholders: %bid% %current_bid% %seller% %balance%
+# Placeholders: %bid% %pay% %current_bid% %seller% %balance%
+# %pay% is what the bid costs now: only the difference for a player raising their own bid.
 # %balance% is the Vault balance on money listings; other currencies show gui.balance-unknown.
 
 title: "&8Confirm Bid"
@@ -33,6 +34,7 @@ slots:
     item: lime_stained_glass_pane name:"&aConfirm Bid"
     lore:
       - "&7Bid &e%bid%"
+      - "&7You pay: &f%pay%"
       - ""
       - "&7Your balance: &f%balance%"
       - ""

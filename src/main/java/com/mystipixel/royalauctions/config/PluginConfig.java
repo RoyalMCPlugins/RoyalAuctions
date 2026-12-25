@@ -46,6 +46,9 @@ public final class PluginConfig {
     private double taxMayorMax;
     private boolean instantDeliver;
     private boolean manualEarnings;
+    private boolean priceHints;
+    private int bidHistoryLines;
+    private int menuRefreshSeconds;
     // Enabled currency ids: money first, then config order.
     private final List<String> currencies = new ArrayList<>();
 
@@ -88,6 +91,7 @@ public final class PluginConfig {
         this.maxPrice = listings.getDouble("max-price", -1);
         this.instantDeliver = listings.getBoolean("instant-deliver-purchases", true);
         this.manualEarnings = listings.getBoolean("manual-earnings-collection", false);
+        this.priceHints = listings.getBoolean("price-hints", true);
         ConfigurationSection fee = section(listings, "fee");
         this.feePercent = fee.getDouble("percent", 0.02);
         this.feeMinimum = fee.getDouble("minimum", 5.0);
@@ -115,6 +119,9 @@ public final class PluginConfig {
         this.bidMinIncrement = bidding.getDouble("min-increment", 10.0);
         this.bidIncrementPercent = bidding.getDouble("increment-percent", 0.05);
         this.antiSnipeSeconds = Math.max(0, bidding.getLong("anti-snipe-seconds", 60));
+
+        this.bidHistoryLines = Math.clamp(bidding.getInt("history-lines", 5), 0, 20);
+        this.menuRefreshSeconds = (int) Math.ceil(Math.max(0, c.getDouble("menu-refresh-seconds", 1)));
 
         this.defaultSort = SortOrder.fromString(c.getString("default-sort"), SortOrder.NEWEST);
         // expiry-sweep-seconds replaced expiry-sweep-minutes; a config that only has the old key keeps it
@@ -417,6 +424,21 @@ public final class PluginConfig {
     }
 
     /** Days closed listings and their bid history are kept before pruning; 0 = keep forever. */
+    /** Whether the sell and buy screens show what the item goes for. */
+    public boolean priceHints() {
+        return priceHints;
+    }
+
+    /** How many of an auction's last bids the menus list, 0 for none. */
+    public int bidHistoryLines() {
+        return bidHistoryLines;
+    }
+
+    /** How often open menus update times and bids, 0 for never. */
+    public int menuRefreshSeconds() {
+        return menuRefreshSeconds;
+    }
+
     public int closedRetentionDays() {
         return closedRetentionDays;
     }

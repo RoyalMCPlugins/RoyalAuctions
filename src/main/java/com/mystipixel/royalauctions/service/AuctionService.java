@@ -1,6 +1,9 @@
 package com.mystipixel.royalauctions.service;
 
+import com.mystipixel.royalauctions.api.AuctionBidEvent;
 import com.mystipixel.royalauctions.api.AuctionCurrency;
+import com.mystipixel.royalauctions.api.AuctionExpiredEvent;
+import com.mystipixel.royalauctions.api.AuctionListedEvent;
 import com.mystipixel.royalauctions.api.AuctionPreActionEvent;
 import com.mystipixel.royalauctions.api.AuctionPreActionEvent.Action;
 import com.mystipixel.royalauctions.api.AuctionSoldEvent;
@@ -12,6 +15,8 @@ import com.mystipixel.royalauctions.data.*;
 import com.mystipixel.royalauctions.hooks.VaultHook;
 import com.mystipixel.royalauctions.message.MessageManager;
 import com.mystipixel.royalauctions.search.EnchantmentBackfill;
+import com.mystipixel.royalauctions.search.PriceKeyBackfill;
+import com.mystipixel.royalauctions.search.PriceKeys;
 import com.mystipixel.royalauctions.search.EnchantmentIndex;
 import com.mystipixel.royalauctions.util.Players;
 import com.mystipixel.royalauctions.util.Text;
@@ -75,6 +80,8 @@ public final class AuctionService {
     private final Set<UUID> collecting = new HashSet<>();
     private final BannedItems banned;
     private long lastRecoveryWarning;
+    private volatile long lastRefreshError;
+    private volatile boolean pricesIndexed; // until then an item may have sold without us knowing
     private volatile int activeCache;
     private Consumer<UUID> eventReady = id -> {};
     private volatile Lease lease;
@@ -295,28 +302,40 @@ public final class AuctionService {
         return true;
     }
 
+    /** What a bid of {@code amount} costs the player now: all of it, or the difference when they already lead. */
+    public double bidCharge(Listing shown, UUID player, double amount) {
+        Double raise = AuctionTransactions.raise(shown, player, amount, currencies.scale(shown.currency()).orElse(Amounts.UNROUNDED));
+        return raise == null ? amount : raise;
+    }
+
     public void placeBid(Player bidder, Listing shown, double amount, Runnable onDone) {
         String currency = shown.currency();
         if (vetoed(bidder, shown) || unpayable(bidder, currency, amount)
                 || !allowed(bidder, Action.BID, shown, amount)) { onDone.run(); return; }
         UUID player = bidder.getUniqueId(); String name = bidder.getName();
+        double agreed = bidCharge(shown, player, amount);
+        int scale = currencies.scale(currency).orElseThrow();
         Runnable finished = started(player);
         async(() -> {
             try {
-                var reserved = transactions.reserveBid(shown.id(), player, name, amount, current -> bidIncrement(currency, current), config.antiSnipeMillis(), worker);
+                var reserved = transactions.reserveBid(shown.id(), player, name, amount, agreed, scale, current -> bidIncrement(currency, current), config.antiSnipeMillis(), worker);
                 UUID id = reserved.operation().id();
-                effects.executeAsync(id, () -> debit(bidder, Action.BID, currency, amount, id), outcome -> {
+                double charge = reserved.operation().charge();
+                effects.executeAsync(id, () -> debit(bidder, Action.BID, currency, charge, id), outcome -> {
                     finished.run();
                     result(bidder, id, outcome);
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         Listing l = reserved.listing();
                         Component itemName = listedName(l);
-                        messages.send(bidder, "bid.placed", itemName, "amount", format(currency, amount));
+                        if (reserved.operation().raise() == null) messages.send(bidder, "bid.placed", itemName, "amount", format(currency, amount));
+                        else messages.send(bidder, "bid.raised", itemName, "amount", format(currency, amount), "paid", format(currency, charge));
                         if (reserved.operation().expiry() > l.expiresAt())
                             messages.send(bidder, "bid.extended", "seconds", String.valueOf(Math.max(1, (reserved.operation().expiry() - System.currentTimeMillis()) / 1000)));
-                        if (money(currency)) econGuard.report(player, name, "bid", amount, false, l.sellerId(), l.sellerName(), l.displayName());
+                        if (money(currency)) econGuard.report(player, name, "bid", charge, false, l.sellerId(), l.sellerName(), l.displayName());
                         Player seller = Bukkit.getPlayer(l.sellerId());
                         if (seller != null) messages.send(seller, "bid.new-bid-seller", itemName, "amount", format(currency, amount), "bidder", name);
+                        announce(new AuctionBidEvent(l.with(new BidState(ListingStatus.ACTIVE, amount, player, name, l.bidCount() + 1,
+                                reserved.operation().expiry())), player, name, amount, charge));
                     }
                     if (Players.isCurrent(bidder)) onDone.run();
                 });
@@ -354,12 +373,20 @@ public final class AuctionService {
             } catch (Exception e) { sync(() -> { finished.run(); failure(buyer, e); if (Players.isCurrent(buyer)) onDone.run(); }); }
         });
     }
-    /** A purchase applied outside its own callback (recovery, a resolution from the console) concludes its sale. */
+    /** An exchange applied outside its own callback (recovery, a resolution from the console) is announced here. */
     private void concluded(AuctionTransactions.Operation o) throws SQLException {
-        if (o.kind() != AuctionTransactions.Kind.BUY) return;
-        Listing l = db.getListing(o.listing()).orElseThrow();
-        sync(() -> sold(l, o.player(), o.playerName(), o.amount()));
+        switch (o.kind()) {
+            case BUY -> {
+                Listing l = db.getListing(o.listing()).orElseThrow();
+                sync(() -> sold(l, o.player(), o.playerName(), o.amount()));
+            }
+            case BID -> db.getListing(o.listing()).ifPresent(l ->
+                    sync(() -> announce(new AuctionBidEvent(l, o.player(), o.playerName(), o.amount(), o.charge()))));
+            case CREATE -> db.getListing(o.listing()).ifPresent(l -> sync(() -> announce(new AuctionListedEvent(l))));
+            default -> { }
+        }
     }
+    private static void announce(org.bukkit.event.Event event) { Bukkit.getPluginManager().callEvent(event); }
 
     // Main thread. The tax was fixed when the sale settled; it is read back for the event. Also while shutting
     // down, which waits for it: a finished sale is announced only here.
@@ -374,7 +401,7 @@ public final class AuctionService {
     }
     private void announceSale(Listing l, UUID buyer, String buyerName, double price, double tax) {
         Bukkit.getPluginManager().callEvent(new AuctionSoldEvent(l.id(), l.sellerId(), l.sellerName(), buyer, buyerName,
-                price, l.currency(), l.displayName(), l.isAuction(), tax));
+                price, l.currency(), l.displayName(), l.isAuction(), tax, l));
         // with manual collection no payout runs at once, so the settlement queued the seller's notice
         if (config.manualEarnings()) eventReady.accept(l.sellerId());
         if (money(l.currency())) {
@@ -516,9 +543,10 @@ public final class AuctionService {
         if (!config.canSellCategory(category)) { messages.send(seller, "sell.category-not-allowed", "category", category); completed.accept(false); return; }
         long now = System.currentTimeMillis();
         Component itemName = item.effectiveName();
+        PriceKey compare = priceKey(item);
         Listing listing = new Listing(UUID.randomUUID(), seller.getUniqueId(), seller.getName(), ItemSerialization.serialize(item),
                 displayNameOf(item), category, tiers.tierOf(item), type, price, now, Math.addExact(now, duration), ListingStatus.DRAFT, 0, null, null, 0,
-                EnchantmentIndex.of(item), currency);
+                EnchantmentIndex.of(item), currency, compare.key(), compare.quantity());
         double fee = listingFee(currency, price, feeMultiplier);
         int limit = listingLimit(seller);
         Runnable finished = started(seller.getUniqueId());
@@ -535,6 +563,8 @@ public final class AuctionService {
                         // the fee leaves the seller's account, so EconGuard's ledger hears of it
                         if (money(currency) && fee > 0) econGuard.report(seller.getUniqueId(), seller.getName(), "listing-fee",
                                 fee, false, null, null, listing.displayName());
+                        listing.status(ListingStatus.ACTIVE);
+                        announce(new AuctionListedEvent(listing));
                     }
                     // Even a pending operation retains the item in durable custody. The session is closed.
                     completed.accept(outcome != ExternalEffectRunner.Result.DECLINED);
@@ -716,6 +746,56 @@ public final class AuctionService {
         });
     }
 
+    /** Indexes listings from before price hints by the item they sell. Once per start, after eco has registered its items. */
+    public void backfillPriceKeys() {
+        new PriceKeyBackfill(db, data -> priceKey(ItemSerialization.deserialize(data)), this::async, this::sync,
+                workers::closing, () -> pricesIndexed = true, plugin.getLogger()).start();
+    }
+
+    /** Which listings sell the same item as {@code item}. Main thread. */
+    public PriceKey priceKey(ItemStack item) { return PriceKeys.of(item, categories.keyOf(item)); }
+
+    /** What one of the item with this {@link PriceKey#key()} goes for; null when that isn't known, or not yet. */
+    public void loadPrices(String priceKey, String currency, Consumer<ItemPrices> callback) {
+        if (!pricesIndexed) { callback.accept(null); return; }
+        async(() -> {
+            try {
+                ItemPrices prices = db.prices(priceKey, currency);
+                sync(() -> callback.accept(prices));
+            } catch (Exception e) {
+                logError("reading prices", e);
+                sync(() -> callback.accept(null));
+            }
+        });
+    }
+
+    /** The last {@code limit} bids of each auction, newest first. */
+    public void loadRecentBids(Collection<UUID> auctions, int limit, Consumer<Map<UUID, List<PlacedBid>>> callback) {
+        async(() -> {
+            try {
+                Map<UUID, List<PlacedBid>> bids = db.recentBids(auctions, limit);
+                sync(() -> callback.accept(bids));
+            } catch (Exception e) {
+                logError("reading bids", e);
+                sync(() -> callback.accept(Map.of()));
+            }
+        });
+    }
+
+    /** Bids and end times of listings on screen; empty when they can't be read. Asked every second, so a failure is logged once a minute. */
+    public void loadBidStates(Collection<UUID> listings, Consumer<Map<UUID, BidState>> callback) {
+        async(() -> {
+            Map<UUID, BidState> states = Map.of();
+            try { states = db.bidStates(listings); }
+            catch (Exception | LinkageError e) {
+                long now = System.currentTimeMillis();
+                if (now - lastRefreshError > 60_000) { lastRefreshError = now; logError("refreshing open menus", e); }
+            }
+            Map<UUID, BidState> read = states;
+            sync(() -> callback.accept(read));
+        });
+    }
+
     public void loadActiveListings(Consumer<List<Listing>> callback) {
         async(() -> {
             try {
@@ -864,6 +944,7 @@ public final class AuctionService {
                         sync(() -> sold(settled, settled.topBidderId(), settled.topBidderName(), settled.currentBid()));
                     eventReady.accept(settled.status() == ListingStatus.SOLD && settled.topBidderId() != null
                             ? settled.topBidderId() : settled.sellerId());
+                    if (settled.status() == ListingStatus.EXPIRED) sync(() -> announce(new AuctionExpiredEvent(settled)));
                 }
             }
             catch (Exception e) { logError("settling auction " + l.id(), e); }
@@ -1128,7 +1209,7 @@ public final class AuctionService {
                 List<String[]> lines = new ArrayList<>();
                 for (var o : transactions.pending(50, (page - 1) * 50)) lines.add(new String[] {
                         "id", String.valueOf(o.id()), "kind", String.valueOf(o.kind()), "state", String.valueOf(o.state()),
-                        "player", String.valueOf(o.player()), "amount", String.valueOf(o.amount()), "currency", o.currency(),
+                        "player", String.valueOf(o.player()), "amount", String.valueOf(o.charge()), "currency", o.currency(),
                         "listing", String.valueOf(o.listing()), "collection", String.valueOf(o.collection()),
                         "origin", String.valueOf(o.worker()), "updated", String.valueOf(java.time.Instant.ofEpochMilli(o.updated()))});
                 sync(() -> {

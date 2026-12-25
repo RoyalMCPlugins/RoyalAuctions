@@ -26,6 +26,11 @@ public interface AuctionListing {
     /** Id of its {@link AuctionCategory}. */
     String category();
 
+    /** Id of its {@link AuctionRarity}, or null without one. */
+    default String rarity() {
+        return null;
+    }
+
     /** A timed auction; otherwise a buy-now listing. */
     boolean isAuction();
 

@@ -1,4 +1,5 @@
-# Place Bid. Placeholders: %min_bid% %current_bid% %seller%
+# Place Bid. Placeholders: %min_bid% %current_bid% %seller% %pay%
+# %pay% is what the minimum bid costs: less than the bid for the player who already leads.
 
 title: "&8Place Bid"
 rows: 3
@@ -31,6 +32,7 @@ slots:
     item: lime_stained_glass_pane name:"&aBid %min_bid%"
     lore:
       - "&7The minimum next bid"
+      - "&7You pay: &f%pay%"
     row: 2
     column: 3
     left-click:

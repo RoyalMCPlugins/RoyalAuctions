@@ -30,9 +30,34 @@ public interface AuctionHouse {
     /** Active auctions the player bid on, of which they lead {@code winning}, and their active listings. */
     record Counts(int bids, int winning, int selling) { }
 
+    enum Kind { ANY, AUCTION, BUY_NOW }
+
+    /**
+     * What {@link #browse(Filter, Sort, int, int, Consumer)} looks for. Null category or rarity: any; null or blank
+     * search: everything. The search is what a player types in the menus, so it may hold {@code seller:Name},
+     * {@code min:1m} and {@code max:5m}.
+     */
+    record Filter(String category, String rarity, Kind kind, String search) {
+        public Filter {
+            kind = kind == null ? Kind.ANY : kind;
+        }
+    }
+
+    /** One bid of an auction; {@code placedAt} is in epoch milliseconds. */
+    record Bid(UUID bidderId, String bidderName, double amount, long placedAt) { }
+
+    /**
+     * What a single one of an item goes for: the cheapest buy-now listing up now, and the last sale of any kind.
+     * {@code lastSoldAt} is in epoch milliseconds, 0 without a sale.
+     */
+    record Prices(OptionalDouble lowest, OptionalDouble lastSold, long lastSoldAt) { }
+
     // -- Settings
 
     List<AuctionCategory> categories();
+
+    /** The rarities listings can be filtered by, in config order; empty without eco rarities or with the filter off. */
+    List<AuctionRarity> rarities();
 
     /** The category {@code item} is listed under. */
     String category(ItemStack item);
@@ -104,6 +129,19 @@ public interface AuctionHouse {
      */
     void browse(String category, String search, Sort sort, int page, int perPage, Consumer<Page> result);
 
+    /** Active listings matching the filter, {@code page} from 0. */
+    void browse(Filter filter, Sort sort, int page, int perPage, Consumer<Page> result);
+
+    /** The auction's last {@code limit} bids, newest first. A player who raised their own bid has one per raise. */
+    void bids(UUID auction, int limit, Consumer<List<Bid>> result);
+
+    /**
+     * What the item goes for in the currency. Listings compare when their items are the same apart
+     * from stack size and wear. Without prices for a filled shulker box, and while existing listings are still being
+     * indexed after an update.
+     */
+    void prices(ItemStack item, String currency, Consumer<Prices> result);
+
     /** The listing as stored now; empty once it is no longer active (sold, withdrawn, expired). */
     void listing(UUID id, Consumer<Optional<AuctionListing>> result);
 
@@ -126,6 +164,10 @@ public interface AuctionHouse {
     /** Buys a buy-now listing at the price {@code shown}. */
     void buy(Player buyer, AuctionListing shown, Runnable done);
 
+    /**
+     * Bids on an auction. A bidder who already leads only pays the difference; one who was outbid since
+     * {@code shown} was read is refused, so nobody pays more than it told them.
+     */
     void bid(Player bidder, AuctionListing shown, double amount, Runnable done);
 
     /** Withdraws the player's own listing; the item goes to their collection. */

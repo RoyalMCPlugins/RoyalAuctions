@@ -18,6 +18,8 @@ Part of a suite with [RoyalBank](https://github.com/RoyalMCPlugins/RoyalBank),
 - [Permissions](#permissions)
 - [Menus](#menus)
 - [Searching](#searching)
+- [Bidding](#bidding)
+- [Price hints](#price-hints)
 - [Categories](#categories)
 - [Item tiers](#item-tiers)
 - [Confirmations](#confirmations)
@@ -29,6 +31,7 @@ Part of a suite with [RoyalBank](https://github.com/RoyalMCPlugins/RoyalBank),
 - [Reliability and recovery](#reliability-and-recovery)
 - [PlaceholderAPI](#placeholderapi)
 - [NPCs (Citizens)](#npcs-citizens)
+- [Quests and battle passes (libreforge)](#quests-and-battle-passes-libreforge)
 - [Building](#building)
 - [Gotchas](#gotchas)
 
@@ -68,7 +71,7 @@ command's tab completion and apply on restart.
 | `/ah bids` | Auctions you have bid on ("top bidder on X of Y") |
 | `/ah sell` *(or `create`)* | Create-auction flow |
 | `/ah sell <price>` | List the held stack at a fixed price in money, for the default duration, without the menu |
-| `/ah search <query>` | Search listings by name or enchantment |
+| `/ah search <query>` | Search listings by name or enchantment, also with `seller:Name`, `min:1m` and `max:5m` |
 | `/ah listings` | Manage your own listings |
 | `/ah collect` | Claim purchases and returned items |
 | `/ah <username>` | View that player's active auctions |
@@ -178,6 +181,11 @@ the text names. Add a level to match only that level, as a number or a Roman num
 enchantments and enchanted books both count; lore does not. Enchantment names of 3 letters or more
 match partially (`prot` finds every protection enchantment); shorter text only matches an exact id.
 
+**Seller and price.** Add `seller:Name`, `min:1m` or `max:5m` to a search, in any order, with or without
+other text: `diamond seller:Alex max:5m`. The seller is the exact name, ignoring case. The price is the one
+the browser shows, so an auction counts with its current bid; `k`, `m`, `b` and `t` work as they do for prices.
+The prices are in each listing's own currency.
+
 **Other languages.** The server only knows English names, so a search for what a French player sees
 (`casque`, `tranchant`) finds nothing by default. Copy Minecraft language files into
 `plugins/RoyalAuctions/lang/` and run `/ah reload`. For `fr_fr.json`: in a client's
@@ -190,6 +198,43 @@ seller are matched on that name, as before.
 column of `ra_listings` (added automatically). Listings created before this version are indexed once,
 in the background, about five seconds after startup; until that finishes, some of them may not show up
 in enchantment searches.
+
+---
+
+## Bidding
+
+A bid is paid at once and refunded when someone outbids it. A player who already leads and bids again only
+pays the difference; if the auction is lost or taken down later they get the whole bid back. If someone else
+outbid them in the meantime, the raise is refused instead of charging the whole bid.
+
+The bid screen and Manage Auctions list an auction's last bids (`bidding.history-lines`, 5 by default, 0 for
+none).
+
+With `confirmations.bid: false`, a click on the minimum bid in the second after it went up is not taken, so
+nobody pays a price they hadn't seen yet.
+
+Open menus stay up to date: the time left, the current bid and whether a listing is still up are refreshed
+every `menu-refresh-seconds` (1 by default, 0 to refresh only when a menu is opened). All open menus share one
+database read per refresh. In lists, the time counts down in steps of five seconds until the last five minutes.
+Listings never move to another slot while a menu is open.
+
+In a custom `gui/bid.yml` or `gui/confirm-bid.yml`, `%pay%` is what the bid costs the player now.
+
+---
+
+## Price hints
+
+The create, confirm and Buy It Now screens show its cheapest Buy It Now listing and its last sale in the same
+currency. Turn them off with `listings.price-hints: false`.
+
+Listings compare when their items are the same in everything but stack size and wear: enchantments, name, lore,
+variant and data stored by other plugins. An item with its own unique data (a kill counter, for example) has
+nothing to compare with. Prices are worked out per item and shown for the
+size of the stack at hand. A filled shulker box or bundle has no price. The last sale goes back as far as
+`closed-retention-days` keeps closed listings.
+
+**Upgrading.** Existing listings are indexed once in the background, about five seconds after startup.
+Until that finishes, no prices are shown.
 
 ---
 
@@ -467,6 +512,13 @@ listing ID, seller, buyer, price (before the sale tax), currency ID, item name a
 auction. It cannot be cancelled. A purchase whose acknowledgement a crash interrupted is reported
 when recovery finishes it, so key anything you record on the listing ID.
 
+### Listing, bid and expiry events
+
+`AuctionListedEvent`, `AuctionBidEvent` and `AuctionExpiredEvent`, in the same package, fire on the main
+thread of the server where it happened: once a listing is up, once a bid is paid and leads, and once a
+listing ends without a buyer. They can't be cancelled either, and like a sale they are reported when recovery
+finishes an interrupted exchange; one that finishes while the server is stopping is not reported. Each carries the listing, and so does `AuctionSoldEvent.listing()`.
+
 ### Refusing an action
 
 `com.mystipixel.royalauctions.api.AuctionPreActionEvent` fires on the main thread before a player lists,
@@ -488,7 +540,9 @@ getServer().getServicesManager().register(AuctionMenus.class, new MyMenus(), thi
 Build those menus with `com.mystipixel.royalauctions.api.AuctionHouse`, which RoyalAuctions
 registers once enabled: settings, listings, bids, collection and earnings, and the actions (buy, bid,
 withdraw, claim, sell) with the same checks, payments, journal and messages as the chest menus. Call
-it on the main thread; its callbacks run on the main thread.
+it on the main thread; its callbacks run on the main thread. `browse(Filter, …)` filters by category, rarity,
+auctions or Buy It Now and a search as players type it; `rarities()`, `bids(…)` and `prices(…)` give the rarity
+filter, an auction's bid history and what an item goes for.
 
 ## Storage
 
@@ -600,6 +654,25 @@ A banned item is also refused inside a shulker box or bundle. Listings already u
 
 The command **must run as the player** (Citizens' default — `player: true`). `/ah` is player-only, so
 an NPC set to run it as console will just print "player only".
+
+---
+
+## Quests and battle passes (libreforge)
+
+With libreforge on the server, these triggers work in EcoQuests, EcoSkills, EcoBattlepass and every other
+plugin that uses it:
+
+| Trigger | Fires for |
+|---|---|
+| `auction_list` | A player whose listing went up |
+| `auction_bid` | A player whose bid was accepted |
+| `auction_sell` | The seller of a listing that sold |
+| `auction_buy` | The buyer of a listing, or the winner of an auction |
+
+`value` is the size of the stack, `alt_value` the price (for `auction_bid`, the bid), `text` the item's id
+(`minecraft:diamond`, `ecoitems:brazen_sword`) and `item` the item. They only fire while the player is online on
+the server where it happened, so a sale to someone offline doesn't count. A leader raising their own bid fires
+`auction_bid` with the whole new bid, so don't add up `alt_value` over several bids.
 
 ---
 

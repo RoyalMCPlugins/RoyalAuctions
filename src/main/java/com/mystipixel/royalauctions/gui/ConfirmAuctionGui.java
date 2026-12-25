@@ -1,6 +1,7 @@
 package com.mystipixel.royalauctions.gui;
 
 import com.mystipixel.royalauctions.currency.Amounts;
+import com.mystipixel.royalauctions.data.ItemPrices;
 import com.mystipixel.royalauctions.data.ListingType;
 import com.mystipixel.royalauctions.data.TaxTerms;
 import com.mystipixel.royalauctions.gui.menu.MenuTemplate;
@@ -8,6 +9,7 @@ import com.mystipixel.royalauctions.util.Text;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +19,7 @@ import java.util.Map;
 public final class ConfirmAuctionGui extends CreateFlowGui {
 
     private final MenuTemplate template;
+    private String currency;
     private boolean submitted;
 
     public ConfirmAuctionGui(GuiManager manager, Player player) {
@@ -32,7 +35,7 @@ public final class ConfirmAuctionGui extends CreateFlowGui {
             return;
         }
         boolean auction = s.type() == ListingType.AUCTION;
-        String currency = s.currency();
+        currency = s.currency();
         // read once here and kept on the session: confirming charges exactly the fee shown
         s.feeMultiplier(manager.service().feeMultiplier(player));
         double fee = manager.service().listingFee(currency, s.price(), s.feeMultiplier());
@@ -63,8 +66,22 @@ public final class ConfirmAuctionGui extends CreateFlowGui {
                             manager.format(currency, Math.max(0, Amounts.sum(s.price(), -tax.taxOn(s.price()))))));
                 }
             }
-            inventory.setItem(itemSlot, GuiUtil.appendLore(s.item(), lore));
+            showItem(itemSlot, s.item(), lore, null);
+            manager.loadPrices(s.item(), currency, prices -> showItem(itemSlot, s.item(), lore, prices));
         }
+    }
+
+    private void showItem(int slot, ItemStack item, List<String> lore, ItemPrices prices) {
+        if (item == null) {
+            return; // listed or taken back while the prices were read
+        }
+        List<String> lines = new ArrayList<>(lore);
+        List<String> hints = manager.priceLines(prices, item.getAmount(), currency);
+        if (!hints.isEmpty()) {
+            lines.add("");
+            lines.addAll(hints);
+        }
+        inventory.setItem(slot, GuiUtil.appendLore(item, lines));
     }
 
     @Override
