@@ -873,17 +873,20 @@ class AuctionTransactionsTest {
         var sold = seed(ListingType.BIN); complete(tx.reserveBuy(sold.id(), alice, "Alice", 100, worker).operation(), true);
         var cancelled = seed(ListingType.BIN); tx.cancel(cancelled.id(), seller);
         var known = priced(ListingType.BIN, "money", 5, "known", 1);
-        var reads = new AtomicInteger();
+        sql("UPDATE ra_listings SET item_data='not base64!' WHERE id=?", seed(ListingType.BIN).id());
+        var reads = new AtomicInteger(); var finished = new AtomicInteger();
         var backfill = new com.mystipixel.royalauctions.search.PriceKeyBackfill(db, data -> {
             if (reads.getAndIncrement() == 0) throw new IllegalStateException("unreadable");
             return new PriceKey("diamond", 2);
-        }, Runnable::run, Runnable::run, () -> false, Logger.getAnonymousLogger());
+        }, Runnable::run, Runnable::run, () -> false, finished::incrementAndGet, Logger.getAnonymousLogger());
         backfill.start();
+        assertEquals(1, finished.get());
         assertEquals(amount + 1, reads.get(), "active and sold, not cancelled or known");
         assertEquals(50, db.prices("diamond", "money").lowest().orElseThrow());
         assertEquals("known", current(known).priceKey());
         backfill.start();
-        assertEquals(amount + 1, reads.get());
+        assertEquals(amount + 1, reads.get()); assertEquals(2, finished.get());
+        assertTrue(db.listingsWithoutPriceKey().isEmpty(), "unreadable ones are not tried again");
     }
 
     @Test void sellerAndPriceFiltersUseTheShownPrice() throws Exception {

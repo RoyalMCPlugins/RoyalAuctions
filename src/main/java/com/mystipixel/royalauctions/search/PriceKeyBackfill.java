@@ -1,10 +1,11 @@
 package com.mystipixel.royalauctions.search;
 
 import com.mystipixel.royalauctions.data.AuctionDatabase;
+import com.mystipixel.royalauctions.data.ItemSerialization;
 import com.mystipixel.royalauctions.data.PriceKey;
 
 import java.sql.SQLException;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
@@ -27,58 +28,61 @@ public final class PriceKeyBackfill {
     private final Executor database;
     private final Executor main;
     private final BooleanSupplier stop;
+    private final Runnable finished;
     private final Logger logger;
-    private int indexed;
 
+    /** {@code finished}: called on a database thread once every listing has a key, also when all had one already. */
     public PriceKeyBackfill(AuctionDatabase db, Function<byte[], PriceKey> indexer, Executor database, Executor main,
-                            BooleanSupplier stop, Logger logger) {
+                            BooleanSupplier stop, Runnable finished, Logger logger) {
         this.db = db;
         this.indexer = indexer;
         this.database = database;
         this.main = main;
         this.stop = stop;
+        this.finished = finished;
         this.logger = logger;
     }
 
     public void start() {
-        next("");
-    }
-
-    private void next(String after) {
-        if (stop.getAsBoolean()) return;
         database.execute(() -> {
             try {
-                List<AuctionDatabase.StoredItem> batch = db.listingsWithoutPriceKey(after, BATCH_SIZE);
-                if (!batch.isEmpty()) {
-                    main.execute(() -> index(batch));
-                } else if (indexed > 0) {
-                    logger.info("Prices: indexed " + indexed + " existing listing(s) by item.");
-                }
+                read(db.listingsWithoutPriceKey(), 0);
             } catch (SQLException e) {
                 failed(e);
             }
         });
     }
 
-    private void index(List<AuctionDatabase.StoredItem> batch) {
+    // database thread
+    private void read(List<String> ids, int from) throws SQLException {
+        if (from >= ids.size()) {
+            if (from > 0) logger.info("Prices: indexed " + ids.size() + " existing listing(s) by item.");
+            finished.run();
+            return;
+        }
         if (stop.getAsBoolean()) return;
-        Map<String, PriceKey> keys = new LinkedHashMap<>();
-        for (AuctionDatabase.StoredItem listing : batch) {
+        Map<String, String> items = db.storedItems(ids.subList(from, Math.min(ids.size(), from + BATCH_SIZE)));
+        main.execute(() -> index(ids, from, items));
+    }
+
+    private void index(List<String> ids, int from, Map<String, String> items) {
+        if (stop.getAsBoolean()) return;
+        Map<String, PriceKey> keys = new HashMap<>();
+        items.forEach((id, item) -> {
             PriceKey key;
             try {
-                key = indexer.apply(listing.itemData());
+                key = indexer.apply(ItemSerialization.fromBase64(item));
             } catch (RuntimeException | LinkageError e) {
                 // stored as "nothing compares", so it isn't read again on every start
-                logger.log(Level.FINE, "Could not read the item of listing " + listing.id(), e);
+                logger.log(Level.FINE, "Could not read the item of listing " + id, e);
                 key = PriceKey.NONE;
             }
-            keys.put(listing.id(), key);
-        }
+            keys.put(id, key);
+        });
         database.execute(() -> {
             try {
                 db.savePriceKeys(keys);
-                indexed += keys.size();
-                next(batch.getLast().id());
+                read(ids, from + BATCH_SIZE);
             } catch (SQLException e) {
                 failed(e);
             }
@@ -86,6 +90,7 @@ public final class PriceKeyBackfill {
     }
 
     private void failed(SQLException e) {
-        logger.log(Level.WARNING, "Could not index existing listings by item; the next start tries again", e);
+        logger.log(Level.WARNING, "Could not index existing listings by item. Price hints stay hidden until the next"
+                + " start, which tries again.", e);
     }
 }

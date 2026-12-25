@@ -27,12 +27,12 @@ class ListingSlotsTest {
     private final GuiManager manager = mock(GuiManager.class);
     private final Inventory inventory = mock(Inventory.class);
     private final ListingSlots slots = new ListingSlots(manager, inventory, l -> mock(ItemStack.class));
-    private final Listing auction = listing(), other = listing();
+    private final Listing auction = listing(60_000), other = listing(60_000);
 
-    private static Listing listing() {
+    private static Listing listing(long left) {
         long now = System.currentTimeMillis();
         return new Listing(UUID.randomUUID(), UUID.randomUUID(), "Seller", new byte[]{1}, "Item", "misc", null,
-                ListingType.AUCTION, 100, now, now + 600_000, ListingStatus.ACTIVE, 0, null, null, 0);
+                ListingType.AUCTION, 100, now, now + left, ListingStatus.ACTIVE, 0, null, null, 0);
     }
 
     @BeforeEach
@@ -55,6 +55,15 @@ class ListingSlotsTest {
         slots.tick();
         drawn(3, 2);
         drawn(4, 2);
+    }
+
+    @Test
+    void listingsWithTimeLeftCountDownInSteps() {
+        slots.put(5, listing(1_800_000));
+        when(manager.endsIn(any())).thenReturn("later");
+        slots.tick();
+        drawn(3, 2);
+        drawn(5, 1);
     }
 
     @Test

@@ -136,8 +136,9 @@ public interface AuctionHouse {
     void bids(UUID auction, int limit, Consumer<List<Bid>> result);
 
     /**
-     * What the item goes for in the currency. Listings compare when they sell the same item with the same
-     * enchantments; an item nothing compares with (a filled shulker box) has no prices.
+     * What the item goes for in the currency. Listings compare when their items are the same apart
+     * from stack size and wear. Without prices for a filled shulker box, and while existing listings are still being
+     * indexed after an update.
      */
     void prices(ItemStack item, String currency, Consumer<Prices> result);
 

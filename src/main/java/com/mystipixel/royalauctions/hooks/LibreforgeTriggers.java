@@ -108,6 +108,9 @@ public final class LibreforgeTriggers implements Listener {
             failed = true;
             logger.log(Level.WARNING, "The auction triggers don't work with this version of libreforge. The auction"
                     + " house is not affected.", e);
+        } catch (RuntimeException e) {
+            // an effect that fails for the seller must not keep the buyer's trigger from firing
+            logger.log(Level.WARNING, "An effect of the libreforge trigger " + trigger + " failed", e);
         }
     }
 

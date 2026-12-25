@@ -6,6 +6,7 @@ import com.mystipixel.royalauctions.api.AuctionHouse;
 import com.mystipixel.royalauctions.api.AuctionListing;
 import com.mystipixel.royalauctions.api.AuctionRarity;
 import com.mystipixel.royalauctions.currency.Amounts;
+import com.mystipixel.royalauctions.data.ItemPrices;
 import com.mystipixel.royalauctions.data.Listing;
 import com.mystipixel.royalauctions.data.ListingQuery;
 import com.mystipixel.royalauctions.data.ListingStatus;
@@ -155,7 +156,10 @@ public final class AuctionHouseApi implements AuctionHouse {
     @Override
     public void prices(ItemStack item, String currency, Consumer<Prices> result) {
         menus.service().loadPrices(menus.service().priceKey(item).key(), currency,
-                found -> result.accept(new Prices(found.lowest(), found.lastSold(), found.lastSoldAt())));
+                found -> {
+                    ItemPrices prices = found == null ? ItemPrices.NONE : found;
+                    result.accept(new Prices(prices.lowest(), prices.lastSold(), prices.lastSoldAt()));
+                });
     }
 
     @Override

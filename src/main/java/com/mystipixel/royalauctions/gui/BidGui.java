@@ -32,7 +32,7 @@ public final class BidGui extends AuctionGui {
     private final int page;
     private double minBid;
     private long minBidChanged;
-    private String time;
+    private List<String> lore = List.of();
     private List<PlacedBid> history = List.of();
 
     public BidGui(GuiManager manager, Player player, Listing listing, String category, String search, SortOrder sort, int page) {
@@ -55,16 +55,19 @@ public final class BidGui extends AuctionGui {
             return;
         }
         manager.loadHistory(List.of(listing.id()), bids -> {
-            history = bids.getOrDefault(listing.id(), history);
-            render();
+            List<PlacedBid> read = bids.getOrDefault(listing.id(), List.of());
+            // two reads may answer in the wrong order
+            if (read.isEmpty() || (!history.isEmpty() && read.getFirst().amount() < history.getFirst().amount())) {
+                return;
+            }
+            history = read;
+            renderItem();
         });
     }
 
     @Override
     public void tick() {
-        if (!manager.endsIn(listing).equals(time)) {
-            render();
-        }
+        renderItem();
     }
 
     @Override
@@ -92,14 +95,18 @@ public final class BidGui extends AuctionGui {
     }
 
     private void render() {
-        time = manager.endsIn(listing);
         double pay = manager.service().bidCharge(listing, player.getUniqueId(), minBid);
         template.applyStatic(inventory, Map.of(
                 "min_bid", manager.format(listing.currency(), minBid),
                 "pay", manager.format(listing.currency(), pay),
                 "current_bid", manager.format(listing.currency(), listing.displayPrice()),
                 "seller", listing.sellerName()));
+        lore = List.of(); // the slot was just filled again
+        renderItem();
+    }
 
+    // Only when a line changed: the item is sent to the player each time.
+    private void renderItem() {
         int itemSlot = template.slotOf("item");
         if (itemSlot >= 0) {
             List<String> lore = new ArrayList<>();
@@ -113,8 +120,11 @@ public final class BidGui extends AuctionGui {
                 lore.add(manager.t("starting-bid", "price", manager.format(listing.currency(), listing.price())));
                 lore.add(manager.t("no-bids"));
             }
-            lore.add(manager.t("ends-in", "time", time));
-            if (pay < minBid) {
+            lore.add(manager.t("ends-in", "time", manager.endsIn(listing)));
+            if (!listing.isOpen()) {
+                lore.add("");
+                lore.add(manager.t("listing-ended"));
+            } else if (manager.service().bidCharge(listing, player.getUniqueId(), minBid) < minBid) {
                 lore.add("");
                 lore.add(manager.t("raise-hint"));
             }
@@ -123,6 +133,10 @@ public final class BidGui extends AuctionGui {
                 lore.add("");
                 lore.addAll(bids);
             }
+            if (lore.equals(this.lore)) {
+                return;
+            }
+            this.lore = lore;
             inventory.setItem(itemSlot, GuiUtil.appendLore(manager.listingItem(listing), lore));
         }
     }
@@ -137,6 +151,8 @@ public final class BidGui extends AuctionGui {
                 // without a confirm screen, a click aimed at the old price must not pay the new one
                 if (manager.config().confirmBid() || System.currentTimeMillis() - minBidChanged >= SETTLE_MILLIS) {
                     manager.confirmBid(player, listing, minBid, category, search, sort, page);
+                } else {
+                    manager.messages().send(player, "bid.minimum-changed", "amount", manager.format(listing.currency(), minBid));
                 }
             }
             case BID_CUSTOM -> manager.beginBidInput(player, listing, category, search, sort, page);

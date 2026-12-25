@@ -210,9 +210,13 @@ outbid them in the meantime, the raise is refused instead of charging the whole 
 The bid screen and Manage Auctions list an auction's last bids (`bidding.history-lines`, 5 by default, 0 for
 none).
 
+With `confirmations.bid: false`, a click on the minimum bid in the second after it went up is not taken, so
+nobody pays a price they hadn't seen yet.
+
 Open menus stay up to date: the time left, the current bid and whether a listing is still up are refreshed
 every `menu-refresh-seconds` (1 by default, 0 to refresh only when a menu is opened). All open menus share one
-database read. Listings never move to another slot while a menu is open.
+database read per refresh. In lists, the time counts down in steps of five seconds until the last five minutes.
+Listings never move to another slot while a menu is open.
 
 In a custom `gui/bid.yml` or `gui/confirm-bid.yml`, `%pay%` is what the bid costs the player now.
 
@@ -220,16 +224,17 @@ In a custom `gui/bid.yml` or `gui/confirm-bid.yml`, `%pay%` is what the bid cost
 
 ## Price hints
 
-The screens for selling and buying an item show its cheapest Buy It Now listing and its last sale in the same
+The create, confirm and Buy It Now screens show its cheapest Buy It Now listing and its last sale in the same
 currency. Turn them off with `listings.price-hints: false`.
 
-Listings compare when they sell the same item with the same enchantments and, for vanilla items, the same
-name, potion, head or armor trim. Durability is ignored. Prices are worked out per item and shown for the
+Listings compare when their items are the same in everything but stack size and wear: enchantments, name, lore,
+variant and data stored by other plugins. An item with its own unique data (a kill counter, for example) has
+nothing to compare with. Prices are worked out per item and shown for the
 size of the stack at hand. A filled shulker box or bundle has no price. The last sale goes back as far as
 `closed-retention-days` keeps closed listings.
 
 **Upgrading.** Existing listings are indexed once in the background, about five seconds after startup.
-Until that finishes, some prices may be missing.
+Until that finishes, no prices are shown.
 
 ---
 
@@ -512,7 +517,7 @@ when recovery finishes it, so key anything you record on the listing ID.
 `AuctionListedEvent`, `AuctionBidEvent` and `AuctionExpiredEvent`, in the same package, fire on the main
 thread of the server where it happened: once a listing is up, once a bid is paid and leads, and once a
 listing ends without a buyer. They can't be cancelled either, and like a sale they are reported when recovery
-finishes an interrupted exchange. Each carries the listing, and so does `AuctionSoldEvent.listing()`.
+finishes an interrupted exchange; one that finishes while the server is stopping is not reported. Each carries the listing, and so does `AuctionSoldEvent.listing()`.
 
 ### Refusing an action
 
@@ -666,7 +671,8 @@ plugin that uses it:
 
 `value` is the size of the stack, `alt_value` the price (for `auction_bid`, the bid), `text` the item's id
 (`minecraft:diamond`, `ecoitems:brazen_sword`) and `item` the item. They only fire while the player is online on
-the server where it happened, so a sale to someone offline doesn't count.
+the server where it happened, so a sale to someone offline doesn't count. A leader raising their own bid fires
+`auction_bid` with the whole new bid, so don't add up `alt_value` over several bids.
 
 ---
 

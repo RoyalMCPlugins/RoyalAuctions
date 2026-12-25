@@ -446,6 +446,7 @@ class CurrencyExchangeTest {
         assertTrue(db.transactions().pending(50).isEmpty());
         verify(guard).report(buyerId, "buyer", "bid", 50.25, false, sellerId, "seller", "test item");
         assertEquals(List.of(100d, 150.25), fired(com.mystipixel.royalauctions.api.AuctionBidEvent.class).stream().map(e -> e.amount()).toList());
+        assertEquals(List.of(100d, 50.25), fired(com.mystipixel.royalauctions.api.AuctionBidEvent.class).stream().map(e -> e.paid()).toList());
     }
 
     @Test void aRaiseOnAnOldScreenDoesNotChargeTheWholeBid() throws Exception {

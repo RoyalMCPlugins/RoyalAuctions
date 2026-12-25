@@ -147,6 +147,11 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
             return;
         }
 
+        // not in finishEnable: libreforge must know the triggers before it reads the configs that use them
+        LibreforgeTriggers triggers = new LibreforgeTriggers(getLogger(), categories::keyOf);
+        getServer().getPluginManager().registerEvents(triggers, this);
+        triggers.registerIfEnabled(getServer().getPluginManager().getPlugin(LibreforgeTriggers.LIBREFORGE));
+
         // The economy provider is a separate plugin and may register after we enable, so wait for it
         // rather than disabling over load order. The listener also follows later provider changes.
         getServer().getPluginManager().registerEvents(new EconomyWaiter(), this);
@@ -221,9 +226,6 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
                 new com.mystipixel.royalauctions.gui.AuctionHouseApi(guiManager), this, ServicePriority.Normal);
 
         getServer().getPluginManager().registerEvents(new AuctionGuiListener(guiManager), this);
-        LibreforgeTriggers triggers = new LibreforgeTriggers(getLogger(), categories::keyOf);
-        getServer().getPluginManager().registerEvents(triggers, this);
-        triggers.registerIfEnabled(getServer().getPluginManager().getPlugin(LibreforgeTriggers.LIBREFORGE));
         var notifier = new OfflineEventNotifier(this, database, messages, currencies, config, workers);
         getServer().getPluginManager().registerEvents(notifier, this);
         service.eventNotifier(notifier::notifyOnline);

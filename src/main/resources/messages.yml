@@ -117,6 +117,8 @@ bid:
   placed: "{prefix}&aBid of &f{amount} &aplaced on &f{item}&a."
   # The leader raised their own bid and paid only the difference, {paid}.
   raised: "{prefix}&aYour bid on &f{item} &ais now &f{amount}&a. You paid &f{paid}&a more."
+  # With confirmations.bid off: a click just after someone else's bid, which would have paid the new minimum.
+  minimum-changed: "{prefix}&eThe minimum bid just went up to &f{amount}&e. Click again to bid it."
   # Shown when a bid lands inside the anti-snipe window and pushes the end time back out.
   extended: "{prefix}&eAnti-snipe: the auction now ends in &f{seconds}s&e."
 
@@ -315,6 +317,9 @@ gui:
   # Between per-currency totals, e.g. unclaimed earnings "$5.00, 120 tokens".
   amount-separator: ", "
   top-bidder-badge: "&a&lTOP BIDDER"
+  # An auction the player won while View Bids was open.
+  won-badge: "&6&lWON"
+  won: "&6You won! Claim it in &f/ah collect"
   outbid-badge: "&c&lOUTBID"
   winning: "&7You're winning this one."
   click-bid-again: "&eClick to bid again"

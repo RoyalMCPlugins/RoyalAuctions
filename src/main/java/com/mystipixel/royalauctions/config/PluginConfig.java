@@ -121,7 +121,7 @@ public final class PluginConfig {
         this.antiSnipeSeconds = Math.max(0, bidding.getLong("anti-snipe-seconds", 60));
 
         this.bidHistoryLines = Math.clamp(bidding.getInt("history-lines", 5), 0, 20);
-        this.menuRefreshSeconds = Math.max(0, c.getInt("menu-refresh-seconds", 1));
+        this.menuRefreshSeconds = (int) Math.ceil(Math.max(0, c.getDouble("menu-refresh-seconds", 1)));
 
         this.defaultSort = SortOrder.fromString(c.getString("default-sort"), SortOrder.NEWEST);
         // expiry-sweep-seconds replaced expiry-sweep-minutes; a config that only has the old key keeps it

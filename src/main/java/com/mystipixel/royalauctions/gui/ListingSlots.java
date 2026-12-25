@@ -14,25 +14,35 @@ import java.util.UUID;
 import java.util.function.Function;
 
 /**
- * The listings a menu shows and their slots. Redraws a slot only when its time left or its bids changed, and never
+ * The listings a menu shows and their slots. Redraws a slot only when its text or its bids changed, and never
  * moves a listing, so a click always hits the one on screen.
  */
 final class ListingSlots {
 
+    // A redraw rebuilds the item and sends it again, so listings with time left count down in steps.
+    private static final long LAST_MINUTES = 5 * 60_000;
+    private static final long STEP_MILLIS = 4_900; // five seconds, less the jitter of the refresh task
+
     private static final class Shown {
         private Listing listing;
-        private String time;
+        private String text;
+        private long drawnAt;
     }
 
-    private final GuiManager manager;
     private final Inventory inventory;
     private final Function<Listing, ItemStack> icon;
+    private final Function<Listing, String> text;
     private final Map<Integer, Shown> slots = new HashMap<>();
 
     ListingSlots(GuiManager manager, Inventory inventory, Function<Listing, ItemStack> icon) {
-        this.manager = manager;
+        this(inventory, icon, manager::endsIn);
+    }
+
+    /** {@code text}: the part of the icon that changes with time. */
+    ListingSlots(Inventory inventory, Function<Listing, ItemStack> icon, Function<Listing, String> text) {
         this.inventory = inventory;
         this.icon = icon;
+        this.text = text;
     }
 
     void clear() {
@@ -47,7 +57,8 @@ final class ListingSlots {
 
     private void draw(int slot, Shown shown, Listing listing) {
         shown.listing = listing;
-        shown.time = manager.endsIn(listing);
+        shown.text = text.apply(listing);
+        shown.drawnAt = System.currentTimeMillis();
         inventory.setItem(slot, icon.apply(listing));
     }
 
@@ -72,8 +83,10 @@ final class ListingSlots {
     }
 
     void tick() {
+        long now = System.currentTimeMillis();
         slots.forEach((slot, shown) -> {
-            if (!manager.endsIn(shown.listing).equals(shown.time)) {
+            boolean due = shown.listing.expiresAt() - now < LAST_MINUTES || now - shown.drawnAt >= STEP_MILLIS;
+            if (due && !text.apply(shown.listing).equals(shown.text)) {
                 draw(slot, shown, shown.listing);
             }
         });

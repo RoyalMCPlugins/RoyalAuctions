@@ -62,6 +62,15 @@ public final class ConfigValidator {
             warn("bidding.increment-percent is " + config.bidIncrementPercent()
                     + "; expected a fraction between 0 and 1 (e.g. 0.05 = 5%).");
         }
+        int historyLines = plugin.getConfig().getInt("bidding.history-lines", 5);
+        if (historyLines != config.bidHistoryLines()) {
+            warn("bidding.history-lines is " + historyLines + "; it must be 0 to 20. Using " + config.bidHistoryLines() + ".");
+        }
+        double refresh = plugin.getConfig().getDouble("menu-refresh-seconds", 1);
+        if (refresh != config.menuRefreshSeconds()) {
+            warn("menu-refresh-seconds is " + refresh + "; it must be a whole number, 0 or more. Using "
+                    + config.menuRefreshSeconds() + ".");
+        }
         if (config.durations().isEmpty()) {
             warn("no valid listings.durations configured; falling back to a single 1-day option.");
         }

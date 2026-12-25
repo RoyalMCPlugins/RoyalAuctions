@@ -37,7 +37,8 @@ public final class ListingsGui extends AuctionGui {
         this.player = player;
         this.listings = new ArrayList<>(listings);
         this.inventory = Bukkit.createInventory(this, template.size(), Text.color(template.title(Map.of())));
-        this.shown = new ListingSlots(manager, inventory, this::icon);
+        this.shown = new ListingSlots(inventory, this::icon, l -> manager.endsIn(l)
+                + manager.historyLines(history.get(l.id()), l.currency()));
     }
 
     public void populate(int page) {
@@ -78,6 +79,8 @@ public final class ListingsGui extends AuctionGui {
             }
         }
         manager.loadHistory(changed, bids -> {
+            // read again with the next change on screen
+            changed.stream().filter(id -> !bids.containsKey(id)).forEach(historyAt::remove);
             history.putAll(bids);
             shown.redraw(bids.keySet());
         });

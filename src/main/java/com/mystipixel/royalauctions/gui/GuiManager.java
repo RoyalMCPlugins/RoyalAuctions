@@ -549,7 +549,17 @@ public final class GuiManager {
                 openBrowse(player, category, search, sort, page);
             } else {
                 // A typed amount is easy to fat-finger, so it gets the same confirmation.
-                confirmBid(player, listing, amount, category, search, sort, page);
+                if (!config.confirmBid()) {
+                    // no screen would show what it costs now, so it is held to what they saw
+                    confirmBid(player, listing, amount, category, search, sort, page);
+                    return;
+                }
+                // Someone may have bid while they typed, which changes what theirs costs.
+                int ticket = ticket(player);
+                service.loadListing(listing.id(), fresh -> {
+                    if (!current(player, ticket)) return;
+                    confirmBid(player, fresh.orElse(listing), amount, category, search, sort, page);
+                });
             }
         });
     }
@@ -723,13 +733,16 @@ public final class GuiManager {
     }
 
     private boolean refreshing;
+    private long lastRefreshError;
 
     /** Brings every open menu up to date: times at once, bids with one read for all of them. Main thread. */
     public void refreshMenus() {
         Set<UUID> watched = new HashSet<>();
         for (AuctionGui gui : openMenus()) {
-            gui.tick();
-            watched.addAll(gui.watched());
+            safely(gui, () -> {
+                gui.tick();
+                watched.addAll(gui.watched());
+            });
         }
         // a slow database skips a turn instead of queueing reads
         if (watched.isEmpty() || refreshing) return;
@@ -737,8 +750,21 @@ public final class GuiManager {
         service.loadBidStates(watched, states -> {
             refreshing = false;
             if (states.isEmpty()) return;
-            for (AuctionGui gui : openMenus()) gui.update(states);
+            for (AuctionGui gui : openMenus()) safely(gui, () -> gui.update(states));
         });
+    }
+
+    // One menu that can't be drawn (a currency plugin failing to format) must not stop the others.
+    private void safely(AuctionGui gui, Runnable refresh) {
+        try {
+            refresh.run();
+        } catch (RuntimeException | LinkageError e) {
+            long now = System.currentTimeMillis();
+            if (now - lastRefreshError > 60_000) {
+                lastRefreshError = now;
+                plugin.getLogger().log(java.util.logging.Level.WARNING, "Could not refresh an open " + gui.getClass().getSimpleName(), e);
+            }
+        }
     }
 
     private static List<AuctionGui> openMenus() {

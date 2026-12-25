@@ -702,18 +702,26 @@ public final class AuctionDatabase {
         return new ItemPrices(lowest, last, soldAt);
     }
 
-    /** Active and sold listings with no price key yet, in id order after {@code afterId}. */
-    public List<StoredItem> listingsWithoutPriceKey(String afterId, int limit) throws SQLException {
-        List<StoredItem> out = new ArrayList<>();
-        String sql = "SELECT id,item_data FROM ra_listings WHERE price_key IS NULL AND status IN ('ACTIVE','SOLD') AND id > ? "
-                + "ORDER BY id LIMIT ?";
-        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setString(1, afterId);
-            ps.setInt(2, limit);
+    /** Ids of the active and sold listings with no price key yet. */
+    public List<String> listingsWithoutPriceKey() throws SQLException {
+        List<String> out = new ArrayList<>();
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(
+                "SELECT id FROM ra_listings WHERE price_key IS NULL AND status IN ('ACTIVE','SOLD')");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) out.add(rs.getString(1));
+        }
+        return out;
+    }
+
+    /** The items of these listings as stored (Base64, not decoded), by listing id. */
+    public Map<String, String> storedItems(List<String> ids) throws SQLException {
+        Map<String, String> out = new HashMap<>();
+        if (ids.isEmpty()) return out;
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(
+                "SELECT id,item_data FROM ra_listings WHERE id IN (" + String.join(",", Collections.nCopies(ids.size(), "?")) + ")")) {
+            for (int i = 0; i < ids.size(); i++) ps.setString(i + 1, ids.get(i));
             try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    out.add(new StoredItem(rs.getString("id"), ItemSerialization.fromBase64(rs.getString("item_data"))));
-                }
+                while (rs.next()) out.put(rs.getString(1), rs.getString(2));
             }
         }
         return out;

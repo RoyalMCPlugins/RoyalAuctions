@@ -103,6 +103,9 @@ public final class ConfirmBidGui extends AuctionGui {
             }
             lore.add("");
             lore.add(manager.t("ends-in", "time", time));
+            if (!live.isOpen()) {
+                lore.add(manager.t("listing-ended"));
+            }
             inventory.setItem(itemSlot, GuiUtil.appendLore(manager.listingItem(listing), lore));
         }
     }

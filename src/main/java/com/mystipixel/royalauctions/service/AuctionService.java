@@ -81,6 +81,7 @@ public final class AuctionService {
     private final BannedItems banned;
     private long lastRecoveryWarning;
     private volatile long lastRefreshError;
+    private volatile boolean pricesIndexed; // until then an item may have sold without us knowing
     private volatile int activeCache;
     private Consumer<UUID> eventReady = id -> {};
     private volatile Lease lease;
@@ -334,7 +335,7 @@ public final class AuctionService {
                         Player seller = Bukkit.getPlayer(l.sellerId());
                         if (seller != null) messages.send(seller, "bid.new-bid-seller", itemName, "amount", format(currency, amount), "bidder", name);
                         announce(new AuctionBidEvent(l.with(new BidState(ListingStatus.ACTIVE, amount, player, name, l.bidCount() + 1,
-                                reserved.operation().expiry())), player, name, amount));
+                                reserved.operation().expiry())), player, name, amount, charge));
                     }
                     if (Players.isCurrent(bidder)) onDone.run();
                 });
@@ -380,7 +381,7 @@ public final class AuctionService {
                 sync(() -> sold(l, o.player(), o.playerName(), o.amount()));
             }
             case BID -> db.getListing(o.listing()).ifPresent(l ->
-                    sync(() -> announce(new AuctionBidEvent(l, o.player(), o.playerName(), o.amount()))));
+                    sync(() -> announce(new AuctionBidEvent(l, o.player(), o.playerName(), o.amount(), o.charge()))));
             case CREATE -> db.getListing(o.listing()).ifPresent(l -> sync(() -> announce(new AuctionListedEvent(l))));
             default -> { }
         }
@@ -748,21 +749,22 @@ public final class AuctionService {
     /** Indexes listings from before price hints by the item they sell. Once per start, after eco has registered its items. */
     public void backfillPriceKeys() {
         new PriceKeyBackfill(db, data -> priceKey(ItemSerialization.deserialize(data)), this::async, this::sync,
-                workers::closing, plugin.getLogger()).start();
+                workers::closing, () -> pricesIndexed = true, plugin.getLogger()).start();
     }
 
     /** Which listings sell the same item as {@code item}. Main thread. */
     public PriceKey priceKey(ItemStack item) { return PriceKeys.of(item, categories.keyOf(item)); }
 
-    /** What one of the item with this {@link PriceKey#key()} goes for; no prices when they can't be read. */
+    /** What one of the item with this {@link PriceKey#key()} goes for; null when that isn't known, or not yet. */
     public void loadPrices(String priceKey, String currency, Consumer<ItemPrices> callback) {
+        if (!pricesIndexed) { callback.accept(null); return; }
         async(() -> {
             try {
                 ItemPrices prices = db.prices(priceKey, currency);
                 sync(() -> callback.accept(prices));
             } catch (Exception e) {
                 logError("reading prices", e);
-                sync(() -> callback.accept(ItemPrices.NONE));
+                sync(() -> callback.accept(null));
             }
         });
     }
@@ -785,7 +787,7 @@ public final class AuctionService {
         async(() -> {
             Map<UUID, BidState> states = Map.of();
             try { states = db.bidStates(listings); }
-            catch (Exception e) {
+            catch (Exception | LinkageError e) {
                 long now = System.currentTimeMillis();
                 if (now - lastRefreshError > 60_000) { lastRefreshError = now; logError("refreshing open menus", e); }
             }

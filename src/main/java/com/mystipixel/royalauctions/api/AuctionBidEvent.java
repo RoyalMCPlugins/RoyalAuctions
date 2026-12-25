@@ -19,9 +19,10 @@ public final class AuctionBidEvent extends Event {
     private final UUID bidderId;
     private final String bidderName;
     private final double amount;
+    private final double paid;
 
-    public AuctionBidEvent(AuctionListing listing, UUID bidderId, String bidderName, double amount) {
-        this.listing = listing; this.bidderId = bidderId; this.bidderName = bidderName; this.amount = amount;
+    public AuctionBidEvent(AuctionListing listing, UUID bidderId, String bidderName, double amount, double paid) {
+        this.listing = listing; this.bidderId = bidderId; this.bidderName = bidderName; this.amount = amount; this.paid = paid;
     }
 
     /** The auction with this bid on it. */
@@ -30,6 +31,8 @@ public final class AuctionBidEvent extends Event {
     public String bidderName() { return bidderName; }
     /** The whole bid, in the listing's currency. */
     public double amount() { return amount; }
+    /** What it cost them now: less than the bid for a leader raising their own. */
+    public double paid() { return paid; }
 
     @Override
     public @NotNull HandlerList getHandlers() { return HANDLERS; }

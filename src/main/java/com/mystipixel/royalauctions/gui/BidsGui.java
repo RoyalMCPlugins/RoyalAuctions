@@ -2,6 +2,7 @@ package com.mystipixel.royalauctions.gui;
 
 import com.mystipixel.royalauctions.data.BidState;
 import com.mystipixel.royalauctions.data.Listing;
+import com.mystipixel.royalauctions.data.ListingStatus;
 import com.mystipixel.royalauctions.gui.menu.MenuTemplate;
 import com.mystipixel.royalauctions.util.Text;
 import org.bukkit.Bukkit;
@@ -71,7 +72,7 @@ public final class BidsGui extends AuctionGui {
         boolean winning = isTopBidder(listing);
         List<String> lore = new ArrayList<>();
         lore.add("");
-        lore.add(manager.t(winning ? "top-bidder-badge" : "outbid-badge"));
+        lore.add(manager.t(!winning ? "outbid-badge" : listing.status() == ListingStatus.SOLD ? "won-badge" : "top-bidder-badge"));
         lore.add(manager.t("seller", "seller", listing.sellerName()));
         lore.add(manager.t("current-bid", "price", manager.format(listing.currency(), listing.displayPrice())));
         lore.add(manager.t("bids", "bids", String.valueOf(listing.bidCount())));
@@ -81,7 +82,7 @@ public final class BidsGui extends AuctionGui {
         lore.add("");
         lore.add(manager.t("ends-in", "time", manager.endsIn(listing)));
         lore.add("");
-        lore.add(manager.t(!listing.isOpen() ? "listing-ended" : winning ? "winning" : "click-bid-again"));
+        lore.add(manager.t(winning && listing.status() == ListingStatus.SOLD ? "won" : !listing.isOpen() ? "listing-ended" : winning ? "winning" : "click-bid-again"));
         return GuiUtil.appendLore(manager.listingItem(listing), lore);
     }
 
