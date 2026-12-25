@@ -600,15 +600,17 @@ public final class AuctionTransactions {
      */
     public void moveOwner(UUID former, UUID profile, UUID heir, String heirName) throws SQLException {
         transaction(c -> {
-            update(c, "UPDATE ra_operations SET player_id=?,player_name=? WHERE player_id=? AND profile_id=? AND state='READY'", heir, heirName, former, profile);
+            update(c, "UPDATE ra_operations SET player_id=?,player_name=?,"
+                    // the heir wasn't told of the refund yet
+                    + "expiry=CASE WHEN note='OUTBID' THEN 0 ELSE expiry END WHERE player_id=? AND profile_id=? AND state='READY'", heir, heirName, former, profile);
             // one being handed out right now is deleted by its old owner's id, so it stays
             update(c, "UPDATE ra_collection SET owner_id=? WHERE owner_id=? AND profile_id=? AND NOT EXISTS "
                     + "(SELECT 1 FROM ra_operations o WHERE o.player_id=? AND o.state NOT IN ('DONE','READY') AND o.collection_id=ra_collection.id)", heir, former, profile, former);
             update(c, "UPDATE ra_listings SET seller_id=?,seller_name=? WHERE seller_id=? AND seller_profile=? AND status='ACTIVE'", heir, heirName, former, profile);
-            update(c, "UPDATE ra_listings SET top_bidder_id=?,top_bidder_name=? WHERE status='ACTIVE' AND top_bidder_id=? AND bidder_profile=?", heir, heirName, former, profile);
-            // the bids they lead with now, so View Bids shows those auctions
+            // the bids that lead, before the listing changes hands, so View Bids shows those auctions
             update(c, "UPDATE ra_bids SET bidder_id=?,bidder_name=? WHERE bidder_id=? AND listing_id IN "
-                    + "(SELECT id FROM ra_listings WHERE status='ACTIVE' AND top_bidder_id=? AND bidder_profile=?)", heir, heirName, former, heir, profile);
+                    + "(SELECT id FROM ra_listings WHERE status='ACTIVE' AND top_bidder_id=? AND bidder_profile=?)", heir, heirName, former, former, profile);
+            update(c, "UPDATE ra_listings SET top_bidder_id=?,top_bidder_name=? WHERE status='ACTIVE' AND top_bidder_id=? AND bidder_profile=?", heir, heirName, former, profile);
             return null;
         });
     }
