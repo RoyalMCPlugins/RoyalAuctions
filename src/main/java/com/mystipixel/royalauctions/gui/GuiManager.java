@@ -8,9 +8,11 @@ import com.mystipixel.royalauctions.category.CategoryManager;
 import com.mystipixel.royalauctions.config.PluginConfig;
 import com.mystipixel.royalauctions.currency.Amounts;
 import com.mystipixel.royalauctions.currency.Currencies;
+import com.mystipixel.royalauctions.data.ItemPrices;
 import com.mystipixel.royalauctions.data.Listing;
 import com.mystipixel.royalauctions.data.ListingStatus;
 import com.mystipixel.royalauctions.data.ListingType;
+import com.mystipixel.royalauctions.data.PlacedBid;
 import com.mystipixel.royalauctions.data.SortOrder;
 import com.mystipixel.royalauctions.data.TaxTerms;
 import com.mystipixel.royalauctions.gui.menu.MenuManager;
@@ -27,11 +29,15 @@ import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /** Opens every menu and runs the text input flows (search / price / bid). */
 public final class GuiManager {
@@ -160,7 +166,7 @@ public final class GuiManager {
 
     public void openBid(Player player, Listing listing, String category, String search, SortOrder sort, int page) {
         ticket(player);
-        BidGui gui = new BidGui(this, listing, category, search, sort, page);
+        BidGui gui = new BidGui(this, player, listing, category, search, sort, page);
         player.openInventory(gui.getInventory());
         playOpen(player, "bid");
     }
@@ -572,29 +578,8 @@ public final class GuiManager {
         return Players.isCurrent(player) && navigation.getOrDefault(player.getUniqueId(), 0) == ticket;
     }
 
-    // Accepts k/m/b/t shorthand ("5k", "50m", "1.5b") and commas.
     static Double parsePositive(String input) {
-        if (input == null) {
-            return null;
-        }
-        String s = input.trim().toLowerCase(java.util.Locale.ROOT).replace(",", "").replace("$", "");
-        if (s.isEmpty()) {
-            return null;
-        }
-        // decimal, so "1.001k" is exactly 1001, not 1000.9999999999999
-        int shift = "kmbt".indexOf(s.charAt(s.length() - 1)) + 1;
-        if (shift > 0) {
-            s = s.substring(0, s.length() - 1);
-        }
-        try {
-            double value = new java.math.BigDecimal(s).scaleByPowerOfTen(3 * shift).doubleValue();
-            if (Double.isInfinite(value) || value <= 0) {
-                return null;
-            }
-            return value;
-        } catch (NumberFormatException | ArithmeticException e) {
-            return null;
-        }
+        return Amounts.parse(input);
     }
 
     public AuctionService service() {
@@ -681,6 +666,88 @@ public final class GuiManager {
     /** Menu text from {@code messages.yml} ({@code gui.<key>}), placeholders filled in. */
     public String t(String key, String... kv) {
         return messages.text("gui." + key, kv);
+    }
+
+    /** The time left on a listing, or that it ended. */
+    public String endsIn(Listing listing) {
+        return timeLeft(listing.status() == ListingStatus.ACTIVE ? listing.expiresAt() - System.currentTimeMillis() : 0);
+    }
+
+    /** Lore lines for an auction's last bids, newest first; none without bids. */
+    public List<String> historyLines(List<PlacedBid> bids, String currency) {
+        if (bids == null || bids.isEmpty()) {
+            return List.of();
+        }
+        long now = System.currentTimeMillis();
+        List<String> lines = new ArrayList<>();
+        lines.add(t("bid-history"));
+        for (PlacedBid bid : bids) {
+            lines.add(t("bid-history-line", "bidder", bid.bidderName(), "price", format(currency, bid.amount()),
+                    "time", timeLeft(Math.max(1000, now - bid.placedAt()))));
+        }
+        return lines;
+    }
+
+    /** Lore lines for what {@code quantity} of an item goes for; none until {@code prices} were read. */
+    public List<String> priceLines(ItemPrices prices, int quantity, String currency) {
+        if (prices == null) {
+            return List.of();
+        }
+        String sold = prices.lastSold().isEmpty() ? t("last-sold-none") : t("last-sold",
+                "price", priceFor(prices.lastSold().getAsDouble(), quantity, currency),
+                "time", timeLeft(Math.max(1000, System.currentTimeMillis() - prices.lastSoldAt())));
+        return List.of(prices.lowest().isEmpty() ? t("lowest-price-none")
+                : t("lowest-price", "price", priceFor(prices.lowest().getAsDouble(), quantity, currency)), sold);
+    }
+
+    // Other stacks may be larger or smaller, so their price per item is worked out for this stack.
+    private String priceFor(double each, int quantity, String currency) {
+        double total = java.math.BigDecimal.valueOf(each * Math.max(1, quantity))
+                .setScale(6, java.math.RoundingMode.HALF_UP).doubleValue();
+        String price = format(currency, total);
+        return quantity > 1 ? t("price-for", "price", price, "amount", String.valueOf(quantity)) : price;
+    }
+
+    /** What the item goes for, for {@link #priceLines}. Not called back when price hints are off or nothing compares. */
+    public void loadPrices(ItemStack item, String currency, Consumer<ItemPrices> callback) {
+        if (config.priceHints()) loadPrices(service.priceKey(item).key(), currency, callback);
+    }
+
+    public void loadPrices(String priceKey, String currency, Consumer<ItemPrices> callback) {
+        if (config.priceHints() && priceKey != null && !priceKey.isEmpty()) service.loadPrices(priceKey, currency, callback);
+    }
+
+    /** The last bids of these auctions; not called back when {@code bidding.history-lines} is 0. */
+    public void loadHistory(Collection<UUID> auctions, Consumer<Map<UUID, List<PlacedBid>>> callback) {
+        if (config.bidHistoryLines() > 0 && !auctions.isEmpty()) service.loadRecentBids(auctions, config.bidHistoryLines(), callback);
+    }
+
+    private boolean refreshing;
+
+    /** Brings every open menu up to date: times at once, bids with one read for all of them. Main thread. */
+    public void refreshMenus() {
+        Set<UUID> watched = new HashSet<>();
+        for (AuctionGui gui : openMenus()) {
+            gui.tick();
+            watched.addAll(gui.watched());
+        }
+        // a slow database skips a turn instead of queueing reads
+        if (watched.isEmpty() || refreshing) return;
+        refreshing = true;
+        service.loadBidStates(watched, states -> {
+            refreshing = false;
+            if (states.isEmpty()) return;
+            for (AuctionGui gui : openMenus()) gui.update(states);
+        });
+    }
+
+    private static List<AuctionGui> openMenus() {
+        List<AuctionGui> open = new ArrayList<>();
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            // no snapshot: asking a chest for one every second would copy its contents
+            if (player.getOpenInventory().getTopInventory().getHolder(false) instanceof AuctionGui gui) open.add(gui);
+        }
+        return open;
     }
 
     /** Remaining time, e.g. "1d 3h", "45m 2s", in the gui.time formats. */

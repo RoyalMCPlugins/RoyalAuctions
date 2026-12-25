@@ -1,5 +1,6 @@
 package com.mystipixel.royalauctions.gui;
 
+import com.mystipixel.royalauctions.data.ItemPrices;
 import com.mystipixel.royalauctions.data.Listing;
 import com.mystipixel.royalauctions.data.SortOrder;
 import com.mystipixel.royalauctions.gui.menu.MenuTemplate;
@@ -8,6 +9,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryClickEvent;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -33,19 +35,26 @@ public final class ConfirmPurchaseGui extends AuctionGui {
         this.sort = sort;
         this.page = page;
         this.inventory = Bukkit.createInventory(this, template.size(), Text.color(template.title(Map.of())));
-        render();
+        render(null);
+        manager.loadPrices(listing.priceKey(), listing.currency(), this::render);
     }
 
-    private void render() {
+    private void render(ItemPrices prices) {
         template.applyStatic(inventory, Map.of(
                 "price", manager.format(listing.currency(), listing.price()),
                 "seller", listing.sellerName()));
         int itemSlot = template.slotOf("item");
         if (itemSlot >= 0) {
-            inventory.setItem(itemSlot, GuiUtil.appendLore(manager.listingItem(listing), List.of(
+            List<String> lore = new ArrayList<>(List.of(
                     "",
                     manager.t("price", "price", manager.format(listing.currency(), listing.price())),
-                    manager.t("seller", "seller", listing.sellerName()))));
+                    manager.t("seller", "seller", listing.sellerName())));
+            List<String> hints = manager.priceLines(prices, listing.quantity(), listing.currency());
+            if (!hints.isEmpty()) {
+                lore.add("");
+                lore.addAll(hints);
+            }
+            inventory.setItem(itemSlot, GuiUtil.appendLore(manager.listingItem(listing), lore));
         }
     }
 

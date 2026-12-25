@@ -7,7 +7,8 @@ result is saved. Expiry then reads the current deadline and funded leader again.
 
 Settlement saves the closed listing, winner's collection item, and seller's payment obligation
 in one database transaction. Repeating that database work cannot create a second item or payout.
-Outbid refunds are also persistent obligations. A successful sale may therefore appear before its
+A leader who raises their own bid is only charged the difference and gets no refund; the reservation
+guarantees that they still lead when the charge is made. Outbid refunds are also persistent obligations. A successful sale may therefore appear before its
 seller payment arrives; the worker normally processes payments within five seconds. Confirmed
 payment failures stay owed and retry after at least one minute.
 
@@ -100,7 +101,7 @@ the ground.
 
 | Kind | `applied` means | `not-applied` means |
 |---|---|---|
-| `BID` / `BUY` | Full withdrawal occurred; commit the bid/purchase | No withdrawal occurred; release the reservation |
+| `BID` / `BUY` | Full withdrawal of the amount shown occurred (for a leader raising their own bid, the difference); commit the bid/purchase | No withdrawal occurred; release the reservation |
 | `CREATE` | Listing fee was paid; activate the draft and consume its collection item | Fee was not paid; delete the draft and keep its collection item |
 | `PAYOUT` | Full deposit occurred; mark paid without depositing again | No deposit occurred; return it to the retry queue |
 | `CAPTURE` | Full item removal is saved in player data; make its saved collection copy available | Player still has the original item; remove the locked backup copy |
@@ -126,6 +127,8 @@ follow [the legacy receipt procedure](payment-recovery.md). Back up both journal
   before allowing transactions. Older jars bypass these reservations and must not run alongside it.
 - Schema changes are additive: `DRAFT` listing status, `ra_operations`, `ra_operation_locks`,
   `ra_workers`, and `ra_reconciliations`. Existing listings, collection items and bids remain readable.
+  Raising a bid adds `ra_operations.raise_paid`, price hints add `ra_listings.price_key` and `quantity`
+  (schema 7); bids placed before that keep their full refund.
   SQLite uses WAL and `synchronous=FULL`. MySQL auction tables must use InnoDB; startup refuses
   nontransactional tables instead of pretending rollback is safe.
 - Existing unresolved damage from an older version cannot be inferred or backfilled without an

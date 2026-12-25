@@ -33,6 +33,9 @@ public final class Listing implements AuctionListing {
     private final String enchantmentIndex;  // null until indexed, see EnchantmentIndex
     private final String currency;          // every amount of the listing is in this currency
 
+    private final String priceKey;          // null until indexed, see PriceKey
+    private final int quantity;             // how many the stack holds, once indexed
+
     private transient ItemStack cachedItem;
 
     public Listing(UUID id, UUID sellerId, String sellerName, byte[] itemData, String displayName,
@@ -54,6 +57,14 @@ public final class Listing implements AuctionListing {
                    String category, String tier, ListingType type, double price, long createdAt, long expiresAt,
                    ListingStatus status, double currentBid, UUID topBidderId, String topBidderName, int bidCount,
                    String enchantmentIndex, String currency) {
+        this(id, sellerId, sellerName, itemData, displayName, category, tier, type, price, createdAt, expiresAt,
+                status, currentBid, topBidderId, topBidderName, bidCount, enchantmentIndex, currency, null, 0);
+    }
+
+    public Listing(UUID id, UUID sellerId, String sellerName, byte[] itemData, String displayName,
+                   String category, String tier, ListingType type, double price, long createdAt, long expiresAt,
+                   ListingStatus status, double currentBid, UUID topBidderId, String topBidderName, int bidCount,
+                   String enchantmentIndex, String currency, String priceKey, int quantity) {
         this.id = id;
         this.sellerId = sellerId;
         this.sellerName = sellerName;
@@ -72,6 +83,25 @@ public final class Listing implements AuctionListing {
         this.bidCount = bidCount;
         this.enchantmentIndex = enchantmentIndex;
         this.currency = currency;
+        this.priceKey = priceKey;
+        this.quantity = quantity;
+    }
+
+    /** This listing with the bids, end time and status of {@code now}; itself when nothing changed. */
+    public Listing with(BidState now) {
+        if (now == null || now.equals(new BidState(status, currentBid, topBidderId, topBidderName, bidCount, expiresAt))) {
+            return this;
+        }
+        Listing copy = new Listing(id, sellerId, sellerName, itemData, displayName, category, tier, type, price, createdAt,
+                now.expiresAt(), now.status(), now.currentBid(), now.topBidderId(), now.topBidderName(), now.bidCount(),
+                enchantmentIndex, currency, priceKey, quantity);
+        copy.cachedItem = cachedItem;
+        return copy;
+    }
+
+    /** Whether it can still be bought or bid on. */
+    public boolean isOpen() {
+        return status == ListingStatus.ACTIVE && expiresAt > System.currentTimeMillis();
     }
 
     public UUID id() {
@@ -148,6 +178,20 @@ public final class Listing implements AuctionListing {
 
     public String enchantmentIndex() {
         return enchantmentIndex;
+    }
+
+    /** Shared by listings of the same item ({@link PriceKey}); null until indexed, empty when nothing compares. */
+    public String priceKey() {
+        return priceKey;
+    }
+
+    public int quantity() {
+        return quantity;
+    }
+
+    @Override
+    public String rarity() {
+        return tier;
     }
 
     /** Id of the currency the price, bids and payouts are in. */

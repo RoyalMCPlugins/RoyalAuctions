@@ -427,4 +427,46 @@ class CurrencyExchangeTest {
         verify(messages, never()).send(buyer, "exchange.restricted-self", new String[0]);
         verify(guard, never()).report(any(), any(), any(), anyDouble(), anyBoolean(), any(), any(), any());
     }
+
+    <E> List<E> fired(Class<E> type) {
+        var captor = ArgumentCaptor.forClass(org.bukkit.event.Event.class);
+        verify(pluginManager, atLeast(0)).callEvent(captor.capture());
+        return captor.getAllValues().stream().filter(type::isInstance).map(type::cast).toList();
+    }
+
+    @Test void raisingYourOwnBidTakesOnlyTheDifference() throws Exception {
+        Listing l = seed(ListingType.AUCTION, "money", 50);
+        service.placeBid(buyer, l, 100, () -> {});
+        Listing shown = db.getListing(l.id()).orElseThrow();
+        assertEquals(50.25, service.bidCharge(shown, buyerId, 150.25));
+        assertEquals(150.25, service.bidCharge(shown, sellerId, 150.25), "anyone else pays it all");
+        service.placeBid(buyer, shown, 150.25, () -> {});
+        verify(vault).withdraw(buyer, 100); verify(vault).withdraw(buyer, 50.25);
+        verify(vault, never()).deposit(any(), anyDouble());
+        assertTrue(db.transactions().pending(50).isEmpty());
+        verify(guard).report(buyerId, "buyer", "bid", 50.25, false, sellerId, "seller", "test item");
+        assertEquals(List.of(100d, 150.25), fired(com.mystipixel.royalauctions.api.AuctionBidEvent.class).stream().map(e -> e.amount()).toList());
+    }
+
+    @Test void aRaiseOnAnOldScreenDoesNotChargeTheWholeBid() throws Exception {
+        Listing l = seed(ListingType.AUCTION, "tokens", 50);
+        service.placeBid(buyer, l, 100, () -> {});
+        Listing shown = db.getListing(l.id()).orElseThrow();
+        Player rival = player(UUID.randomUUID(), "rival");
+        service.placeBid(rival, shown, 110, () -> {});
+        tokens.calls.clear();
+        service.placeBid(buyer, shown, 150, () -> {});
+        assertTrue(tokens.calls.stream().noneMatch(c -> c.startsWith("withdraw " + buyerId)), tokens.calls.toString());
+        assertEquals(110, db.getListing(l.id()).orElseThrow().currentBid());
+    }
+
+    @Test void anExpiredListingIsAnnouncedOnceAndASaleCarriesItsListing() throws Exception {
+        Listing unsold = seed(ListingType.BIN, "money", 5);
+        sql("UPDATE ra_listings SET expires_at=0"); service.sweepExpired(); service.sweepExpired();
+        var expired = fired(com.mystipixel.royalauctions.api.AuctionExpiredEvent.class);
+        assertEquals(1, expired.size()); assertEquals(unsold.id(), expired.getFirst().listing().id());
+        Listing sold = seed(ListingType.BIN, "money", 5);
+        service.purchase(buyer, sold, () -> {});
+        assertEquals(sold.id(), sales().getFirst().listing().id());
+    }
 }

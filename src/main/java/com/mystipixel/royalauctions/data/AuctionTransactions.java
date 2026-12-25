@@ -22,7 +22,11 @@ public final class AuctionTransactions {
     public enum State { PREPARED, APPLYING, APPLIED, FAILED, READY, DONE }
     public record Operation(UUID id, Kind kind, State state, UUID listing, UUID collection,
                             UUID player, String playerName, double amount, long expiry,
-                            long created, long updated, String worker, String note, String currency) { }
+                            long created, long updated, String worker, String note, String currency,
+                            Double raise) {
+        /** What the player pays: the amount, or for a leader raising their own bid only the difference. */
+        public double charge() { return raise == null ? amount : raise; }
+    }
     public record Reservation(Operation operation, Listing listing, CollectionItem item) { }
     // itemData: the sold item, Base64, decoded only for a receipt. tax: already taken from the payout
     public record PaymentContext(UUID buyer, String itemName, String itemData, boolean auction, double tax) { }
@@ -113,16 +117,18 @@ public final class AuctionTransactions {
     }
     private static void insert(Connection c, Operation o) throws SQLException {
         update(c, "INSERT INTO ra_operations(id,kind,state,listing_id,collection_id,player_id,player_name,"
-                        + "amount,expiry,created_at,updated_at,worker,note,currency) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        + "amount,expiry,created_at,updated_at,worker,note,currency,raise_paid) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 o.id, o.kind, o.state, o.listing, o.collection, o.player, o.playerName,
-                o.amount, o.expiry, o.created, o.updated, o.worker, o.note, o.currency);
+                o.amount, o.expiry, o.created, o.updated, o.worker, o.note, o.currency, o.raise);
     }
     private static Operation operation(ResultSet rs) throws SQLException {
+        double raise = rs.getDouble("raise_paid");
+        Double raised = rs.wasNull() ? null : raise;
         return new Operation(uuid(rs.getString("id")), Kind.valueOf(rs.getString("kind")),
                 State.valueOf(rs.getString("state")), uuid(rs.getString("listing_id")), uuid(rs.getString("collection_id")),
                 uuid(rs.getString("player_id")), rs.getString("player_name"), rs.getDouble("amount"),
                 rs.getLong("expiry"), rs.getLong("created_at"), rs.getLong("updated_at"),
-                rs.getString("worker"), rs.getString("note"), rs.getString("currency"));
+                rs.getString("worker"), rs.getString("note"), rs.getString("currency"), raised);
     }
     public Operation get(UUID id) throws SQLException {
         try (Connection c = source.getConnection()) { return get(c, id); }
@@ -164,10 +170,18 @@ public final class AuctionTransactions {
     private Operation prepared(UUID id, Kind kind, UUID listing, UUID collection, UUID player, String name,
                                double amount, long expiry, String worker, String currency) {
         long now = System.currentTimeMillis();
-        return new Operation(id, kind, State.PREPARED, listing, collection, player, name, amount, expiry, now, now, worker, "", currency);
+        return new Operation(id, kind, State.PREPARED, listing, collection, player, name, amount, expiry, now, now, worker, "", currency, null);
     }
 
     public Reservation reserveBid(UUID listingId, UUID player, String name, double amount,
+                                  DoubleUnaryOperator increment, long antiSnipeMillis, String worker) throws SQLException {
+        return reserveBid(listingId, player, name, amount, amount, Amounts.UNROUNDED, increment, antiSnipeMillis, worker);
+    }
+    /**
+     * {@code agreed}: the most the player was told they would pay; a leader who was outbid since then would have
+     * to pay the whole bid, so that is refused. {@code scale}: the decimals the currency can move.
+     */
+    public Reservation reserveBid(UUID listingId, UUID player, String name, double amount, double agreed, int scale,
                                   DoubleUnaryOperator increment, long antiSnipeMillis, String worker) throws SQLException {
         validMoney(amount, false);
         return transaction(c -> {
@@ -181,12 +195,24 @@ public final class AuctionTransactions {
             double minimum = l.nextMinBid(increment.applyAsDouble(l.currentBid()));
             if (!Double.isFinite(minimum) || amount < minimum || (l.hasBids() && amount <= l.currentBid()))
                 throw new Rejected("bid-too-low", "minimum", String.valueOf(minimum));
+            Double raise = raise(l, player, amount, scale);
+            if ((raise == null ? amount : raise) > agreed) throw new Rejected("outbid-meanwhile");
             long expiry = antiSnipeMillis > 0 ? Math.max(l.expiresAt(), Math.addExact(now, antiSnipeMillis)) : l.expiresAt();
             Operation o = new Operation(id, Kind.BID, State.PREPARED, listingId, null, player, name,
-                    amount, expiry, now, now, worker, "", l.currency());
+                    amount, expiry, now, now, worker, "", l.currency(), raise);
             insert(c, o);
             return new Reservation(o, l, null);
         });
+    }
+    /**
+     * What the leader of {@code l} pays to raise their own bid to {@code amount}: the difference, as the auction
+     * already holds the rest. Null when the whole bid is due: anyone else, or a difference finer than the currency
+     * can move (a bid from before its decimals changed), which is paid in full and refunded as before.
+     */
+    public static Double raise(Listing l, UUID player, double amount, int scale) {
+        if (!l.hasBids() || !l.topBidderId().equals(player)) return null;
+        double difference = Amounts.sum(amount, -l.currentBid());
+        return difference > 0 && Amounts.fits(difference, scale) ? difference : null;
     }
     public Reservation reserveBuy(UUID listingId, UUID player, String name, double expectedPrice, String worker) throws SQLException {
         return transaction(c -> {
@@ -317,7 +343,8 @@ public final class AuctionTransactions {
                         o.amount, o.player, o.playerName, o.expiry, Math.max(o.amount, l.price()), o.listing);
                 update(c, "INSERT INTO ra_bids(listing_id,bidder_id,bidder_name,amount,created_at) VALUES (?,?,?,?,?)",
                         o.listing, o.player, o.playerName, o.amount, o.created);
-                if (l.hasBids()) payout(c, key("refund/" + o.id), l, l.topBidderId(), l.topBidderName(), l.currentBid(), "OUTBID");
+                // a leader raising their own bid only paid the difference, so nothing goes back
+                if (l.hasBids() && o.raise == null) payout(c, key("refund/" + o.id), l, l.topBidderId(), l.topBidderName(), l.currentBid(), "OUTBID");
             }
             case BUY -> settle(c, listing(c, o.listing), o.player, o.playerName, o.amount);
             case CREATE -> {
@@ -350,7 +377,7 @@ public final class AuctionTransactions {
         validMoney(amount, true);
         if (amount == 0) return;
         insert(c, new Operation(id, Kind.PAYOUT, State.READY, l.id(), null, player, name,
-                amount, expiry, System.currentTimeMillis(), 0, null, reason, l.currency()));
+                amount, expiry, System.currentTimeMillis(), 0, null, reason, l.currency(), null));
     }
     private void settle(Connection c, Listing l, UUID buyer, String name, double price) throws SQLException {
         double tax = taxTerms(c, l.id()).map(t -> t.taxOn(price)).orElse(0.0);

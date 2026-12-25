@@ -89,6 +89,10 @@ listings:
   # overflowing to the collection. false: all purchases go to the collection.
   instant-deliver-purchases: true
 
+  # Show the cheapest matching Buy It Now listing and the last sale of an item while a player
+  # sells or buys it.
+  price-hints: true
+
   # true: sale money waits in the Collection menu (Earnings button) until the
   # seller collects it, instead of being paid at once. Bid refunds are still paid
   # at once. Turning this off pays out what is waiting.
@@ -105,6 +109,9 @@ bidding:
   # A bid in the final N seconds pushes the end time back out to N seconds away,
   # so a last-second bid can always be answered. 0 disables it.
   anti-snipe-seconds: 60
+
+  # How many of an auction's last bids the bid screen and Manage Auctions list (0 to 20, 0 = none).
+  history-lines: 5
 
 # Currencies listings can be priced in. "money" is Vault's economy; other currencies come from
 # plugins that register a RoyalAuctions currency (see the README). Sellers pick the currency on the
@@ -191,6 +198,10 @@ tiers:
     special: PINK_DYE
     very_special: MAGENTA_DYE
 
+
+# How often (in seconds) open menus update the time left, the bids and whether a listing is still up.
+# 0 = only when a menu is opened.
+menu-refresh-seconds: 1
 
 # Browse sort: NEWEST, OLDEST, PRICE_LOW, PRICE_HIGH, ENDING_SOON
 default-sort: NEWEST

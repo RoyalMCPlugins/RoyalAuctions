@@ -48,6 +48,9 @@ slots:
     lore:
       - "&7Current: &f%search%"
       - ""
+      - "&7Add &fseller:Name&7, &fmin:1m &7or &fmax:5m"
+      - "&7to narrow it down."
+      - ""
       - "&eClick to search by name or enchantment"
     row: 6
     column: 5

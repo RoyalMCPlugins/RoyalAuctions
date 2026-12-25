@@ -12,6 +12,7 @@ import com.mystipixel.royalauctions.gui.TextInput;
 import com.mystipixel.royalauctions.gui.menu.MenuManager;
 import com.mystipixel.royalauctions.hooks.AuctionPlaceholderExpansion;
 import com.mystipixel.royalauctions.hooks.EcoHook;
+import com.mystipixel.royalauctions.hooks.LibreforgeTriggers;
 import com.mystipixel.royalauctions.hooks.VaultHook;
 import com.mystipixel.royalauctions.message.MessageManager;
 import com.mystipixel.royalauctions.search.SearchTerms;
@@ -77,6 +78,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
     private BukkitTask expiryTask;
     private BukkitTask recoveryTask;
     private BukkitTask pruneTask;
+    private BukkitTask menuTask;
     // longer than the daily period, so the server that pruned last keeps the job; another takes it over a day
     // after that server stops
     private static final Duration PRUNE_LEASE = Duration.ofHours(25);
@@ -219,6 +221,9 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
                 new com.mystipixel.royalauctions.gui.AuctionHouseApi(guiManager), this, ServicePriority.Normal);
 
         getServer().getPluginManager().registerEvents(new AuctionGuiListener(guiManager), this);
+        LibreforgeTriggers triggers = new LibreforgeTriggers(getLogger(), categories::keyOf);
+        getServer().getPluginManager().registerEvents(triggers, this);
+        triggers.registerIfEnabled(getServer().getPluginManager().getPlugin(LibreforgeTriggers.LIBREFORGE));
         var notifier = new OfflineEventNotifier(this, database, messages, currencies, config, workers);
         getServer().getPluginManager().registerEvents(notifier, this);
         service.eventNotifier(notifier::notifyOnline);
@@ -240,6 +245,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
 
         scheduleExpiryTask();
         schedulePruneTask();
+        scheduleMenuRefresh();
         // Timers only enqueue: the work runs on the plugin's own database threads, which shutdown
         // waits for, instead of Bukkit async tasks that could still be running as storage closes.
         recoveryTask = getServer().getScheduler().runTaskTimer(this, () -> {
@@ -258,6 +264,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
             categories.auditCustomItems();
             service.repairAllCategories();
             service.backfillEnchantmentIndex();
+            service.backfillPriceKeys();
         }, 100L);
 
         if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
@@ -360,6 +367,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         if (pruneTask != null) {
             pruneTask.cancel();
         }
+        if (menuTask != null) menuTask.cancel();
         if (recoveryTask != null) recoveryTask.cancel();
         if (eventPollTask != null) eventPollTask.cancel();
         // Finish (or durably decline) every in-flight exchange before storage closes.
@@ -385,6 +393,18 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         long interval = config.expirySweepTicks();
         this.expiryTask = getServer().getScheduler()
                 .runTaskTimer(this, () -> workers.async(service::sweepExpired), interval, interval);
+    }
+
+    // Countdowns and bids in open menus. 0 in config leaves menus as they were when opened.
+    private void scheduleMenuRefresh() {
+        if (menuTask != null) {
+            menuTask.cancel();
+            menuTask = null;
+        }
+        long period = config.menuRefreshSeconds() * 20L;
+        if (period > 0) {
+            this.menuTask = getServer().getScheduler().runTaskTimer(this, guiManager::refreshMenus, period, period);
+        }
     }
 
     // Daily prune, first pass 5 minutes after start. 0 in config keeps everything.
@@ -441,6 +461,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         loadSearchTerms();
         scheduleExpiryTask();
         schedulePruneTask();
+        scheduleMenuRefresh();
         categories.auditCustomItems();
         // Categories may have been renamed: refile listings whose category id no longer exists.
         service.repairAllCategories();

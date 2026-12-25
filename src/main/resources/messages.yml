@@ -96,7 +96,7 @@ expiry:
 
 search:
   # Help line for /ah search in /ah help.
-  help: "&e/ah search <query> &7- search by name or enchantment"
+  help: "&e/ah search <query> &7- search by name or enchantment, also seller:Name min:1m max:5m"
   prompt: "{prefix}&eType your search in chat, or type &fcancel&e to go back."
   cancelled: "{prefix}&7Search cancelled."
 
@@ -115,6 +115,8 @@ bid:
   too-low: "{prefix}&cYour bid must be at least &f{min}&c."
   cannot-afford: "{prefix}&cYou can't afford a bid of &f{amount}&c."
   placed: "{prefix}&aBid of &f{amount} &aplaced on &f{item}&a."
+  # The leader raised their own bid and paid only the difference, {paid}.
+  raised: "{prefix}&aYour bid on &f{item} &ais now &f{amount}&a. You paid &f{paid}&a more."
   # Shown when a bid lands inside the anti-snipe window and pushes the end time back out.
   extended: "{prefix}&eAnti-snipe: the auction now ends in &f{seconds}s&e."
 
@@ -172,6 +174,8 @@ exchange:
     invalid-amount: "Invalid money amount."
     bid-closed: "This auction is no longer accepting your bid."
     bid-too-low: "The bid must meet the current minimum: {minimum}"
+    # The leader was raising their own bid when someone else outbid them: they would now pay the whole bid.
+    outbid-meanwhile: "Someone just outbid you. Look at the auction again before you bid."
     price-changed: "This purchase is no longer available at that price."
     ended: "This listing has ended."
     invalid-duration: "Invalid listing duration."
@@ -282,6 +286,19 @@ gui:
   no-leader: "-"
   bids: "&7Bids: &f{bids}"
   no-bids: "&7No bids yet"
+  # The last bids of an auction (bidding.history-lines in config.yml). {time} is how long ago.
+  bid-history: "&7Last bids:"
+  bid-history-line: "&8- &f{bidder} &a{price} &8{time} ago"
+  # Bid screens of a player who already leads the auction.
+  raise-hint: "&7You lead. A higher bid only costs you the difference."
+  raise-pay: "&7You pay now: &a{price}"
+  # What the item goes for (listings.price-hints in config.yml). {time} is how long ago.
+  lowest-price: "&7Lowest Buy It Now: &a{price}"
+  lowest-price-none: "&7Lowest Buy It Now: &8none up"
+  last-sold: "&7Last sold: &a{price} &8{time} ago"
+  last-sold-none: "&7Last sold: &8never"
+  # {price} above for a stack: other stack sizes are converted to this one.
+  price-for: "{price} &7for {amount}"
   ends-in: "&7Ends in: &f{time}"
   duration: "&7Duration: &f{hours}h"
   listing-fee: "&7Listing fee: &c{fee}"
@@ -306,6 +323,8 @@ gui:
   click-bid-browse: "&eClick to bid!"
   click-purchase: "&eClick to purchase!"
   own-listing: "&7This is your own listing."
+  # Last line of a listing that was sold or ended while the menu was open.
+  listing-ended: "&cNo longer available"
   own-listing-browse: "&cThis is your own listing"
   click-view: "&7Click to view"
   currently-viewing: "&aCurrently viewing"
@@ -348,7 +367,7 @@ gui:
   # (The key is still "sign" so existing translations keep working.)
   sign:
     search-1: "Search by name or enchantment"
-    search-2: "e.g. sharpness V, blank = show all"
+    search-2: "e.g. sharpness V seller:Name max:5m, blank = show all"
     price-1: "Enter a price"
     price-2: "in numbers"
     bid-1: "Enter your bid"

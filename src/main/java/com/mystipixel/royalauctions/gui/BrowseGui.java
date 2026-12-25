@@ -1,13 +1,14 @@
 package com.mystipixel.royalauctions.gui;
 
 import com.mystipixel.royalauctions.category.Category;
+import com.mystipixel.royalauctions.data.BidState;
 import com.mystipixel.royalauctions.data.Listing;
 import com.mystipixel.royalauctions.data.ListingType;
 import com.mystipixel.royalauctions.data.ListingQuery;
 import com.mystipixel.royalauctions.data.ListingPage;
 import com.mystipixel.royalauctions.data.SortOrder;
 import com.mystipixel.royalauctions.gui.menu.MenuTemplate;
-import com.mystipixel.royalauctions.search.SearchTerms;
+import com.mystipixel.royalauctions.search.SearchRequest;
 import com.mystipixel.royalauctions.tier.Tier;
 import com.mystipixel.royalauctions.util.Text;
 import org.bukkit.Bukkit;
@@ -18,10 +19,12 @@ import org.bukkit.inventory.meta.ItemMeta;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Auction browser, laid out by gui/browse.yml. Category, tier (eco rarity) and listing type filters
@@ -58,7 +61,7 @@ public final class BrowseGui extends AuctionGui {
     private String category;
     private String search;
     private String resolvedSearch;
-    private SearchTerms.Match searchMatch = SearchTerms.Match.NONE;
+    private SearchRequest request;
     private SortOrder sort;
     private int page;
     // The page on screen; page runs ahead of it while a fetch is in flight.
@@ -74,7 +77,7 @@ public final class BrowseGui extends AuctionGui {
     private List<Object> countedFilters;
     private int countedTotal;
     private long countedAt;
-    private final Map<Integer, Listing> slotToListing = new HashMap<>();
+    private final ListingSlots listings;
     private final Map<Integer, String> slotToCategory = new HashMap<>();
     private final List<Category> tabs;
 
@@ -87,6 +90,7 @@ public final class BrowseGui extends AuctionGui {
         this.sort = sort;
         this.tabs = manager.categories().categories();
         this.inventory = Bukkit.createInventory(this, template.size(), Text.color(template.title(Map.of())));
+        this.listings = new ListingSlots(manager, inventory, this::listingIcon);
     }
 
     public void populate(int page) {
@@ -100,12 +104,11 @@ public final class BrowseGui extends AuctionGui {
             case AUCTION -> ListingType.AUCTION;
             case ALL -> null;
         };
-        if (!Objects.equals(search, resolvedSearch)) {
-            searchMatch = manager.searchTerms().resolve(search);
+        if (request == null || !Objects.equals(search, resolvedSearch)) {
+            request = SearchRequest.parse(search, manager.searchTerms());
             resolvedSearch = search;
         }
-        return new ListingQuery(category, tier, typed, search, sort,
-                searchMatch.itemNames(), searchMatch.enchantmentTokens());
+        return request.query(category, tier, typed, sort);
     }
 
     // Only the newest state may draw, so a slow page 1 cannot land after page 2 and rewind the view.
@@ -117,7 +120,7 @@ public final class BrowseGui extends AuctionGui {
         fetching = true;
         int perPage = Math.max(1, template.slots("content-slots").size());
         ListingQuery query = query();
-        List<Object> filters = Arrays.asList(query.category(), query.tier(), query.type(), query.search());
+        List<Object> filters = Arrays.asList(query.category(), query.tier(), query.type(), search);
         boolean reuseCount = filters.equals(countedFilters)
                 && System.currentTimeMillis() - countedAt < COUNT_REUSE_MILLIS;
         manager.service().loadBrowsePage(query, page, perPage, reuseCount ? countedTotal : -1, result -> {
@@ -153,7 +156,7 @@ public final class BrowseGui extends AuctionGui {
     private void draw(ListingPage result, int perPage) {
         shownPage = page;
         inventory.clear();
-        slotToListing.clear();
+        listings.clear();
         slotToCategory.clear();
 
         List<Integer> contentSlots = template.slots("content-slots");
@@ -177,11 +180,7 @@ public final class BrowseGui extends AuctionGui {
         template.applyStatic(inventory, placeholders, lists);
 
         for (int i = 0; i < perPage && i < results.size(); i++) {
-            int slot = contentSlots.get(i);
-            Listing listing = results.get(i);
-            inventory.setItem(slot, listingIcon(listing));
-            // an unreadable item can't be bought or bid on: the buyer would pay for a barrier
-            if (manager.readable(listing)) slotToListing.put(slot, listing);
+            listings.put(contentSlots.get(i), results.get(i));
         }
 
         renderTabs();
@@ -202,11 +201,11 @@ public final class BrowseGui extends AuctionGui {
         ph.put("currency", manager.currencies().name(listing.currency()));
         ph.put("bids", String.valueOf(listing.bidCount()));
         ph.put("top_bidder", listing.topBidderName() == null ? manager.t("none") : listing.topBidderName());
-        ph.put("ends_in", manager.timeLeft(listing.expiresAt() - System.currentTimeMillis()));
+        ph.put("ends_in", manager.endsIn(listing));
         ph.put("bid_label", manager.t(listing.hasBids() ? "label.current-bid" : "label.starting-bid"));
         ph.put("tier", listing.tier() == null ? manager.t("format.no-tier", "label", manager.t("none"))
                 : manager.tiers().displayOf(listing.tier()));
-        ph.put("click_hint", manager.t(own ? "own-listing-browse"
+        ph.put("click_hint", manager.t(!listing.isOpen() ? "listing-ended" : own ? "own-listing-browse"
                 : (listing.isAuction() ? "click-bid-browse" : "click-purchase")));
 
         String path = listing.isAuction() ? "listing-lore.auction" : "listing-lore.buy-it-now";
@@ -328,16 +327,33 @@ public final class BrowseGui extends AuctionGui {
     }
 
     @Override
+    public void tick() {
+        listings.tick();
+    }
+
+    @Override
+    public Collection<UUID> watched() {
+        return listings.ids();
+    }
+
+    @Override
+    public void update(Map<UUID, BidState> states) {
+        listings.update(states);
+    }
+
+    @Override
     public void onClick(InventoryClickEvent event) {
         if (!isTopClick(event)) {
             return;
         }
         int slot = event.getSlot();
 
-        if (slotToListing.containsKey(slot)) {
-            Listing listing = slotToListing.get(slot);
-            if (listing.sellerId().equals(player.getUniqueId())) {
-                return; // can't buy/bid on your own; the tooltip already says so
+        Listing listing = listings.at(slot);
+        if (listing != null) {
+            // Your own, or one that ended: the tooltip already says so. An unreadable item can't be bought or
+            // bid on either: the buyer would pay for a barrier.
+            if (listing.sellerId().equals(player.getUniqueId()) || !listing.isOpen() || !manager.readable(listing)) {
+                return;
             }
             // The slots show shownPage; page may already point at a fetch still in flight.
             if (listing.isAuction()) {

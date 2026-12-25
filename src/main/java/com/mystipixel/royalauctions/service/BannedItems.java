@@ -3,16 +3,11 @@ package com.mystipixel.royalauctions.service;
 import com.mystipixel.royalauctions.category.CategoryManager;
 import com.mystipixel.royalauctions.config.PluginConfig;
 import com.mystipixel.royalauctions.data.AuctionDatabase;
+import com.mystipixel.royalauctions.util.ItemContents;
 import org.bukkit.Material;
-import org.bukkit.block.Container;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.BlockStateMeta;
-import org.bukkit.inventory.meta.BundleMeta;
-import org.bukkit.inventory.meta.ItemMeta;
 
 import java.sql.SQLException;
-import java.util.Arrays;
-import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
@@ -85,24 +80,12 @@ public final class BannedItems {
         if (key != null && (stored.contains(key) || config.bannedItems().contains(key))) {
             return true;
         }
-        for (ItemStack inner : contents(stack)) {
+        for (ItemStack inner : ItemContents.of(stack)) {
             if (inner != null && !inner.isEmpty() && (depth >= MAX_DEPTH || refuses(inner, depth + 1))) {
                 return true;
             }
         }
         return false;
-    }
-
-    private static List<ItemStack> contents(ItemStack stack) {
-        ItemMeta meta = stack != null && stack.hasItemMeta() ? stack.getItemMeta() : null;
-        if (meta instanceof BundleMeta bundle) {
-            return bundle.getItems();
-        }
-        if (meta instanceof BlockStateMeta states && states.hasBlockState()
-                && states.getBlockState() instanceof Container container) {
-            return Arrays.asList(container.getSnapshotInventory().getContents());
-        }
-        return List.of();
     }
 
     private static String normal(String key) {
