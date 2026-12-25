@@ -1,3 +1,36 @@
+## 2026.52.2 - 2026-12-25
+
+### Before you update
+- **Back up first.** Copy `plugins/RoyalAuctions/`, with `auctions.db` in it, or your MySQL database. The database is upgraded at the first start, and older versions refuse to open it afterwards.
+- Servers that share one MySQL database have to be stopped and updated together.
+- **With RoyalSkyblock, auctions now work per profile.** Listings, bids, bought items and money belong to the profile that made them. Everything from before the update stays with the player and can be collected on any profile that may use auctions.
+- On a network with RoyalSkyblock, every server that has RoyalSkyblock or RoyalAuctions needs both. Without RoyalSkyblock nothing changes here.
+- New settings are added to your `config.yml` with their comments, after a backup. Price hints, bid history and live menus are on by default, also on existing servers.
+- `listings.max-per-level` is not added to an existing `config.yml`. Add it by hand if you want it.
+- Menu files you already have are not changed. The new `%pay%` placeholder can be added to `gui/bid.yml` and `gui/confirm-bid.yml` by hand.
+
+### Features
+- `/ah collect` tells players what waits for them on their other profiles. The listing limit counts all profiles of a player together.
+- `/ah admin unbind <player> confirm` lets a player collect the items and money of all their profiles on any profile. Use it when a profile was deleted while something was still waiting on it.
+- The highest bidder can raise their own bid and pays only the difference. With RoyalSkyblock, this works on the profile that made the bid.
+- Price hints when selling: the lowest Buy It Now price and the last sold price of the same item (`listings.price-hints`). Listings you already have are read once in the background, and hints appear when that is done.
+- Open menus update by themselves (`menu-refresh-seconds`, default `1`). With `0` they only update when opened.
+- A listing shows its last bids (`bidding.history-lines`, default `5`, `0` to `20`).
+- Search filters: `seller:Name`, `min:1m` and `max:5m`, alone or together with a word.
+- The number of listings can grow with the player's level from RoyalLevels (`listings.max-per-level`). Off by default.
+- New libreforge triggers: `auction_list`, `auction_bid`, `auction_sell` and `auction_buy`. They work for players who are online on that server.
+- For developers: events for listed, bid and expired auctions, and filters for rarity and type in the API.
+- The console warns when two running servers use the same server id.
+
+### Fixes
+- Items and coins stay correct after a crash.
+- Messages now say clearly when a player cannot afford a bid or a purchase.
+- With `confirmations.bid: false`, a click is not taken as a bid if the minimum rose just before it.
+- One server that hangs no longer holds up the other servers on the same MySQL database for long.
+
+### Not tested
+- MariaDB. We tested with MySQL 8.4.
+
 ## 2026.52.1 - 2026-12-24
 
 ### Before you update
