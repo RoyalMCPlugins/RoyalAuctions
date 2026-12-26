@@ -2,90 +2,110 @@ package com.mystipixel.royalauctions.hooks;
 
 import com.mystipixel.royalauctions.api.AuctionPreActionEvent;
 import com.mystipixel.royalauctions.api.AuctionPreActionEvent.Action;
+import com.mystipixel.royalauctions.data.AuctionRows;
+import com.mystipixel.royalauctions.data.AuctionTransactions;
 import com.mystipixel.royalauctions.service.Profiles;
+import com.mystipixel.royalcommon.profile.ProfileAnswer;
+import com.mystipixel.royalcommon.profile.ProfileKey;
+import com.mystipixel.royalcommon.profile.ProfileListener;
+import com.mystipixel.royalcommon.profile.ProfileRows;
+import com.mystipixel.royalcommon.profile.ProfileScope;
+import com.mystipixel.royalcommon.profile.Skyblock;
+import com.mystipixel.royalcommon.profile.SkyblockProfile;
+import com.mystipixel.royalcommon.storage.MainThread;
+import com.mystipixel.royalcommon.storage.TxRunner;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
-import org.bukkit.event.Cancellable;
-import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.event.server.PluginEnableEvent;
 import org.bukkit.plugin.Plugin;
 
-import java.lang.reflect.Method;
+import java.io.IOException;
+import java.sql.SQLException;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Consumer;
+import java.util.concurrent.Executor;
 import java.util.function.Function;
 import java.util.logging.Level;
+import java.util.stream.Collectors;
 
 /**
- * RoyalSkyblock's profiles: keeps gamemodes that block the auction house (Ironman) out of every action, holds
- * money back while a player isn't on a profile that may have it, and keeps a player from changing profile
- * while an exchange of theirs is unfinished. What they list, bid and buy belongs to the profile they are on. By reflection, so there is no build-time dependency. Does nothing
- * without RoyalSkyblock, or with one too old to have the gate. While RoyalSkyblock is installed but not running,
- * the auction house stays closed.
+ * Whose auctions, items and money are whose: the profile a player is on where RoyalSkyblock runs, the player
+ * everywhere else. Keeps gamemodes that block the auction house (Ironman) out of every action, holds money back while
+ * a player isn't on the profile it is owed to, and keeps a player from changing profile while an exchange of theirs
+ * is unfinished. {@link ProfileScope} moves what is stored when a coop member leaves or a profile is deleted.
  */
 public final class SkyblockProfiles implements Listener, Profiles {
 
     private static final String PLUGIN = "RoyalSkyblock";
-    private static final String API = "com.mystipixel.royalskyblock.api.";
+    private static final String API = "com.mystipixel.royalskyblock.api.RoyalSkyblockApi";
     private static final String FEATURE = "auctions";
+    private static final String TABLE_PREFIX = "ra";
+
+    /** What the plugin does around a profile change. Main thread. */
+    public interface Handler {
+        /** Why the player must wait before changing profile, or null. */
+        String waitReason(Player player);
+
+        /** The player is about to change profile, while the old one is still active. */
+        void leaving(Player player);
+
+        /** What the player has here may be shown and paid from now on. {@code join}: they just joined. */
+        void entered(Player player, boolean join);
+
+        /** The player has things from before RoyalSkyblock and no profile of their own they may go to. */
+        void oldDataWaits(Player player);
+    }
 
     private final Plugin plugin;
-    // why the player must wait before changing profile, or null
-    private final Function<Player, String> waitReason;
-    private final Consumer<Player> left;
-    private final Changes changes;
-    private volatile Method featureBlocked;
-    // null with a RoyalSkyblock too old to say; then everything belongs to the player on any profile
-    private volatile Method activeProfile;
-    private volatile Method profilesOf;
-    private boolean askFailed;
+    private final Handler handler;
+    private ProfileScope scope;
+    private AuctionRows rows;
 
-    /** What happens to a coop member's things once they are out of the coop. Main thread. */
-    public interface Changes {
-        /** They were paid out: what they had on {@code from} goes to {@code to}. */
-        void moved(UUID player, UUID from, UUID to);
-
-        /** Their things stayed, and {@code heir} claimed them. May repeat. */
-        void claimed(UUID former, UUID profile, Player heir);
-    }
-
-    /** {@code left}: runs when a player is about to change profile, while the old one is still active. */
-    public SkyblockProfiles(Plugin plugin, Function<Player, String> waitReason, Consumer<Player> left,
-                            Changes changes) {
+    public SkyblockProfiles(Plugin plugin, Handler handler) {
         this.plugin = plugin;
-        this.left = left;
-        this.waitReason = waitReason;
-        this.changes = changes;
+        this.handler = handler;
     }
 
-    /** Hooks into RoyalSkyblock if it is enabled now; {@link #onEnable} catches one that comes later. */
-    public void connect() {
+    /**
+     * Finds out whether this server has profiles and starts listening, once the tables exist. If this throws, the
+     * auction house must not open. {@code database} runs what it is given one after the other.
+     */
+    public void start(TxRunner tx, AuctionTransactions transactions, Executor database, MainThread main, String serverId)
+            throws SQLException, IOException {
+        start(ProfileScope.builder(plugin), tx, transactions, database, main, serverId,
+                player -> Bukkit.getOfflinePlayer(player).getName());
         Plugin skyblock = plugin.getServer().getPluginManager().getPlugin(PLUGIN);
         if (skyblock != null && skyblock.isEnabled()) {
-            connect(skyblock.getClass().getClassLoader());
+            gate(skyblock.getClass().getClassLoader());
         }
     }
 
-    void connect(ClassLoader loader) {
-        featureBlocked = null;
-        activeProfile = null;
-        profilesOf = null;
+    void start(ProfileScope.Builder builder, TxRunner tx, AuctionTransactions transactions, Executor database,
+               MainThread main, String serverId, Function<UUID, String> nameOf) throws SQLException, IOException {
+        rows = new AuctionRows(transactions, () -> scope.skyblock().state() != Skyblock.State.ABSENT, nameOf);
+        scope = builder.rows(rows, tx, database, TABLE_PREFIX, serverId).mainThread(main).listener(new FromScope()).build();
+        scope.start();
+    }
+
+    /** Call from onDisable, before the database threads stop. */
+    public void stop() {
+        if (scope != null) {
+            scope.stop();
+        }
+    }
+
+    /** For the staff commands about old data and a removed RoyalSkyblock. */
+    public ProfileScope scope() {
+        return scope;
+    }
+
+    void gate(ClassLoader loader) {
         try {
-            Class<?> api = Class.forName(API + "RoyalSkyblockApi", true, loader);
-            // first: it is older than the gate
-            activeProfile = api.getMethod("activeProfileId", UUID.class);
-            profilesOf = api.getMethod("profilesOf", UUID.class);
-            Method gate = api.getMethod("gate", Class.class, String.class);
-            // asked before every action as well, so the rule holds even when the gate can't be registered
-            featureBlocked = api.getMethod("featureBlocked", UUID.class, String.class);
+            var gate = Class.forName(API, true, loader).getMethod("gate", Class.class, String.class);
             if (Boolean.TRUE.equals(gate.invoke(null, AuctionPreActionEvent.class, FEATURE))) {
                 plugin.getLogger().info("RoyalSkyblock gates the auction house by gamemode (feature '" + FEATURE + "').");
             } else {
@@ -93,162 +113,109 @@ public final class SkyblockProfiles implements Listener, Profiles {
                         + " before every action instead.");
             }
         } catch (ClassNotFoundException | NoSuchMethodException older) {
-            plugin.getLogger().info("This RoyalSkyblock gates the auction house by command word only; update it to"
-                    + " gate every action.");
+            // too old for this plugin, which the console hears about anyway
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             plugin.getLogger().log(Level.WARNING, "Could not register the auction house with RoyalSkyblock's gamemode gate", e);
         }
-        listenForSwitches(loader);
-        listen(loader, "CoopPayoutEvent", EventPriority.NORMAL, event -> changes.moved(
-                ((Player) get(event, "getPlayer")).getUniqueId(), (UUID) get(event, "getFromProfile"), (UUID) get(event, "getToProfile")));
-        listen(loader, "CoopForfeitClaimEvent", EventPriority.NORMAL, event -> changes.claimed(
-                (UUID) get(event, "getFormerMember"), (UUID) get(event, "getProfileId"), (Player) get(event, "getPlayer")));
-    }
-
-    private interface Handler {
-        void on(Event event) throws ReflectiveOperationException;
-    }
-
-    private static Object get(Event event, String getter) throws ReflectiveOperationException {
-        return event.getClass().getMethod(getter).invoke(event);
-    }
-
-    private void listenForSwitches(ClassLoader loader) {
-        listen(loader, "ProfilePreSwitchEvent", EventPriority.NORMAL, this::hold);
-        // last, once no other plugin can stop the change
-        listen(loader, "ProfilePreSwitchEvent", EventPriority.MONITOR, this::leaving);
-    }
-
-    private void listen(ClassLoader loader, String name, EventPriority priority, Handler handler) {
-        try {
-            Class<? extends Event> type = Class.forName(API + name, true, loader).asSubclass(Event.class);
-            plugin.getServer().getPluginManager().registerEvent(type, this, priority, (listener, event) -> {
-                if (!type.isInstance(event)) {
-                    return;
-                }
-                try {
-                    handler.on(event);
-                } catch (ReflectiveOperationException e) {
-                    plugin.getLogger().log(Level.WARNING, "Could not handle RoyalSkyblock's " + name, e);
-                }
-            }, plugin, true);
-        } catch (ClassNotFoundException older) {
-            // doesn't announce it
-        } catch (RuntimeException | LinkageError e) {
-            plugin.getLogger().log(Level.WARNING, "Could not listen to RoyalSkyblock's " + name, e);
-        }
-    }
-
-    void hold(Event event) throws ReflectiveOperationException {
-        String wait = waitReason.apply((Player) get(event, "getPlayer"));
-        // a forced change happens anyway
-        if (wait != null && !(boolean) get(event, "isForced")) {
-            ((Cancellable) event).setCancelled(true);
-            event.getClass().getMethod("setDenyMessage", String.class).invoke(event, wait);
-        }
-    }
-
-    void leaving(Event event) throws ReflectiveOperationException {
-        left.accept((Player) get(event, "getPlayer"));
-    }
-
-    // Installed but not running: nobody's profile can be told, and inventories and balances are not the ones
-    // players get back once it runs. Everything waits until then.
-    private boolean down() {
-        Plugin skyblock = plugin.getServer().getPluginManager().getPlugin(PLUGIN);
-        return skyblock != null && !skyblock.isEnabled();
     }
 
     @EventHandler
     public void onEnable(PluginEnableEvent event) {
         if (event.getPlugin().getName().equals(PLUGIN)) {
-            connect(event.getPlugin().getClass().getClassLoader());
+            gate(event.getPlugin().getClass().getClassLoader());
         }
     }
 
-    @EventHandler
-    public void onDisable(PluginDisableEvent event) {
-        if (event.getPlugin().getName().equals(PLUGIN)) {
-            featureBlocked = null;
-            activeProfile = null;
-            profilesOf = null;
+    private final class FromScope implements ProfileListener {
+
+        @Override
+        public void loaded(ProfileKey key, boolean join) {
+            Player player = Bukkit.getPlayer(key.player());
+            if (player != null) {
+                handler.entered(player, join);
+            }
         }
+
+        @Override
+        public void beforeSwitch(Skyblock.BeforeSwitch event) {
+            Player player = Bukkit.getPlayer(event.player());
+            if (player == null) {
+                return;
+            }
+            String wait = handler.waitReason(player);
+            // a forced change happens anyway
+            if (wait != null && !event.forced()) {
+                event.deny(wait);
+                return;
+            }
+            handler.leaving(player);
+        }
+
+        @Override
+        public void oldDataWaits(UUID id) {
+            Player player = Bukkit.getPlayer(id);
+            if (player != null) {
+                handler.oldDataWaits(player);
+            }
+        }
+
+        @Override
+        public void oldDataMoved(ProfileKey to) {
+            plugin.getLogger().info("Auctions, items and money of " + to.player() + " from before RoyalSkyblock are on"
+                    + " their profile " + to.scope() + " now.");
+        }
+
+        @Override
+        public void moved(ProfileKey from, ProfileKey to, ProfileRows.Why why) {
+            if (to != null) {
+                plugin.getLogger().info("Auctions, items and money of " + from + " belong to " + to + " now (" + why + ").");
+                return;
+            }
+            String done = rows.deleted(from);
+            plugin.getLogger().info("The place of " + from + " in the profile is gone" + (done == null ? "." : ": " + done + "."));
+        }
+    }
+
+    @Override
+    public String wait(UUID player) {
+        ProfileAnswer answer = scope.now(player);
+        return answer.ready() ? null : answer.reason().passing() ? "exchange.profile-loading" : "exchange.profile-closed";
     }
 
     @Override
     public boolean blocked(UUID player, Action action) {
-        // Also a profile not loaded yet, which RoyalSkyblock doesn't block for those who bypass its gate: nobody
-        // could tell which profile they are acting for.
-        if (activeProfile != null && active(player) == null) {
-            return true;
-        }
-        Method ask = featureBlocked;
-        if (ask == null) {
-            return down();
-        }
-        try {
-            return (boolean) ask.invoke(null, player, AuctionPreActionEvent.feature(action));
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            askFailed(e);
-            return true;
-        }
-    }
-
-    private void askFailed(Throwable e) {
-        if (!askFailed) {
-            askFailed = true;
-            plugin.getLogger().log(Level.WARNING, "RoyalSkyblock could not say whether a profile may use the"
-                    + " auction house; collecting and payouts wait until it can.", e);
-        }
+        return switch (scope.now(player).mode()) {
+            case PER_PLAYER -> false;
+            case PER_PROFILE -> scope.skyblock().featureBlocked(player, AuctionPreActionEvent.feature(action));
+            case NOT_NOW -> true;
+        };
     }
 
     @Override
     public UUID active(UUID player) {
-        Method ask = activeProfile;
-        if (ask == null) {
-            return null;
-        }
-        try {
-            return (UUID) ask.invoke(null, player);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            askFailed(e);
-            return null;
-        }
+        ProfileAnswer answer = scope.now(player);
+        return answer.mode() == ProfileAnswer.Mode.PER_PROFILE ? UUID.fromString(answer.key().scope()) : null;
     }
 
     @Override
     public CompletableFuture<Map<UUID, String>> names(UUID player) {
-        Method ask = profilesOf;
-        if (ask == null) {
+        if (scope.isPerPlayer()) {
             return CompletableFuture.completedFuture(Map.of());
         }
-        try {
-            return ((CompletableFuture<?>) ask.invoke(null, player)).thenApply(found -> {
-                Map<UUID, String> names = new HashMap<>();
-                try {
-                    for (Object profile : (List<?>) found) {
-                        names.put((UUID) profile.getClass().getMethod("id").invoke(profile),
-                                (String) profile.getClass().getMethod("name").invoke(profile));
-                    }
-                } catch (ReflectiveOperationException e) {
-                    throw new IllegalStateException(e);
-                }
-                return names;
-            });
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            return CompletableFuture.failedFuture(e);
-        }
+        return scope.skyblock().profilesOf(player).thenApply(list -> list.stream().collect(Collectors.toMap(
+                SkyblockProfile::id, profile -> String.valueOf(profile.name()), (first, second) -> first)));
     }
 
     @Override
     public Map<UUID, UUID> payable() {
-        if (featureBlocked == null && activeProfile == null) {
-            return down() ? Map.of() : null;
+        if (scope.isPerPlayer()) {
+            return null;
         }
         Map<UUID, UUID> out = new HashMap<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (!blocked(player.getUniqueId(), Action.COLLECT)) {
-                out.put(player.getUniqueId(), active(player.getUniqueId()));
+            UUID id = player.getUniqueId();
+            if (!blocked(id, Action.COLLECT)) {
+                out.put(id, active(id));
             }
         }
         return out;
@@ -256,9 +223,9 @@ public final class SkyblockProfiles implements Listener, Profiles {
 
     @Override
     public boolean payable(UUID player, UUID profile) {
-        if (featureBlocked == null && activeProfile == null) {
-            return !down();
+        if (scope.isPerPlayer()) {
+            return profile == null && wait(player) == null;
         }
-        return Bukkit.getPlayer(player) != null && !blocked(player, Action.COLLECT) && reaches(player, profile);
+        return profile != null && Bukkit.getPlayer(player) != null && !blocked(player, Action.COLLECT) && reaches(player, profile);
     }
 }

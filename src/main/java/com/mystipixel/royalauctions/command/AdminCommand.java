@@ -9,20 +9,23 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.stream.Stream;
 
-/** {@code /ah admin ...}: looking into a player's listings, taking listings down and banning items. */
+/** {@code /ah admin ...}: looking into a player's listings, taking listings down, banning items and what profiles leave behind. */
 final class AdminCommand {
 
-    private static final List<String> SUBS = List.of("view", "remove", "remove-all", "ban", "unban", "bans", "unbind");
+    private static final List<String> SUBS = List.of("view", "remove", "remove-all", "ban", "unban", "bans", "unbind", "old-data", "skyblock-removed");
 
     private final GuiManager gui;
     private final MessageManager messages;
+    private final ProfileAdmin profiles;
 
-    AdminCommand(GuiManager gui, MessageManager messages) {
+    AdminCommand(GuiManager gui, MessageManager messages, ProfileAdmin profiles) {
+        this.profiles = profiles;
         this.gui = gui;
         this.messages = messages;
     }
@@ -61,15 +64,20 @@ final class AdminCommand {
                 }
             }
             case "unbind" -> {
-                if (args.length == 3) {
-                    messages.send(sender, "admin.unbind-confirm");
-                } else if (args.length != 4 || !args[3].equalsIgnoreCase("confirm")) {
-                    usage(sender);
-                } else {
-                    UUID player = seller(sender, args[2]);
-                    if (player != null) service.adminUnbind(sender, player, args[2]);
-                }
+                boolean confirmed = args.length > 3 && args[args.length - 1].equalsIgnoreCase("confirm");
+                int words = confirmed ? args.length - 1 : args.length;
+                UUID player = args.length < 3 ? usage(sender) : seller(sender, args[2]);
+                // a profile's name may have spaces
+                String target = words > 3 ? String.join(" ", Arrays.copyOfRange(args, 3, words)) : null;
+                if (player != null) profiles.unbind(sender, player, args[2], target, confirmed);
             }
+            case "old-data" -> {
+                UUID player = args.length == 3 ? seller(sender, args[2]) : null;
+                if (args.length == 2) profiles.oldData(sender);
+                else if (args.length > 3) usage(sender);
+                else if (player != null) profiles.moveOldData(sender, player, args[2]);
+            }
+            case "skyblock-removed" -> profiles.skyblockRemoved(sender, args.length == 3 && args[2].equalsIgnoreCase("confirm"));
             case "ban" -> {
                 String key = args.length == 3 ? args[2] : args.length == 2 ? held(sender) : null;
                 if (key != null) service.adminBan(sender, key);
@@ -96,12 +104,13 @@ final class AdminCommand {
         Stream<String> options = switch (args.length) {
             case 2 -> SUBS.stream();
             case 3 -> switch (sub) {
-                case "view", "remove-all", "unbind" -> Stream.concat(sub.equals("remove-all") ? Stream.of("*") : Stream.empty(),
+                case "skyblock-removed" -> Stream.of("confirm");
+                case "view", "remove-all", "unbind", "old-data" -> Stream.concat(sub.equals("remove-all") ? Stream.of("*") : Stream.empty(),
                         Bukkit.getOnlinePlayers().stream().map(Player::getName));
                 case "unban" -> gui.service().banned().all().stream();
                 default -> Stream.empty();
             };
-            case 4 -> sub.equals("remove") ? Stream.of("return", "delete") : sub.equals("remove-all") || sub.equals("unbind") ? Stream.of("confirm") : Stream.empty();
+            case 4 -> sub.equals("remove") ? Stream.of("return", "delete") : sub.equals("remove-all") ? Stream.of("confirm") : Stream.empty();
             case 5 -> sub.equals("remove") && args[3].equalsIgnoreCase("delete") ? Stream.of("confirm") : Stream.empty();
             default -> Stream.empty();
         };

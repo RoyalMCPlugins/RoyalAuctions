@@ -42,6 +42,8 @@ class MessageKeysTest {
     private static final Set<String> DYNAMIC = Set.of(
             "AuctionService.java: \"exchange.reasons.\" + r.key",
             "AuctionService.java: key",
+            "AuctionService.java: wait",
+            "ProfileAdmin.java: \"admin.moving.\" + outcome.name().toLowerCase(Locale.ROOT).replace('_', '-')",
             "TextInput.java: key",
             "BrowseGui.java: f.key",
             "BrowseGui.java: typeFilter.key",
@@ -77,6 +79,11 @@ class MessageKeysTest {
     @Test
     void runtimeKeysShipInMessagesYml() throws IOException {
         YamlConfiguration shipped = yaml("/messages.yml");
+        assertTrue(shipped.contains("exchange.profile-loading") && shipped.contains("exchange.profile-closed"));
+        for (var outcome : com.mystipixel.royalcommon.profile.ProfileScope.Outcome.values()) {
+            String key = "admin.moving." + outcome.name().toLowerCase(java.util.Locale.ROOT).replace('_', '-');
+            assertTrue(shipped.contains(key), key);
+        }
         Set<String> rejected = matches(REJECTED, "com/mystipixel/royalauctions/data/AuctionTransactions.java");
         assertTrue(rejected.size() >= 15, "refusal reasons found: " + rejected);
         for (String key : rejected) {

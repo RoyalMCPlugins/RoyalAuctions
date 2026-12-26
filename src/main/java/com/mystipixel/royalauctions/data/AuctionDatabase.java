@@ -42,7 +42,7 @@ public final class AuctionDatabase {
         SQLITE, MYSQL
     }
 
-    static final int SCHEMA_VERSION = 8;
+    static final int SCHEMA_VERSION = 9;
     private static final int CHUNK = 500;
     private static final int LOCK_WAIT_SECONDS = 10;
     // A server that has not heartbeat for this long is gone; its row only mattered for /ah recovery.
@@ -60,6 +60,8 @@ public final class AuctionDatabase {
     public AuctionTransactions transactions() { return transactions; }
 
     public Type type() { return type; }
+
+    public TxRunner tx() { return runner; }
 
     public AuctionDatabase(File dataFolder, ConfigurationSection storageConfig, Logger logger) {
         this.dataFolder = dataFolder;
@@ -203,6 +205,18 @@ public final class AuctionDatabase {
                     addColumn(st, "ra_listings", "bidder_profile", "CHAR(36)");
                     addColumn(st, "ra_collection", "profile_id", "CHAR(36)");
                     addColumn(st, "ra_operations", "profile_id", "CHAR(36)");
+                }
+            }
+            if (from < 9) {
+                try (Statement st = c.createStatement()) {
+                    // The profile a bid was made on and a notice is about. Of the bids up to now only a leading one tells.
+                    addColumn(st, "ra_bids", "profile_id", "CHAR(36)");
+                    addColumn(st, "ra_events", "profile_id", "CHAR(36)");
+                    st.executeUpdate("UPDATE ra_bids SET profile_id=(SELECT l.bidder_profile FROM ra_listings l WHERE l.id=ra_bids.listing_id) "
+                            + "WHERE listing_id IN (SELECT id FROM ra_listings WHERE status='ACTIVE' AND bidder_profile IS NOT NULL "
+                            + "AND top_bidder_id=ra_bids.bidder_id)");
+                    // asked for every player who joins a server with profiles
+                    createIndex(st, "idx_ra_listings_top_bidder", "ra_listings(top_bidder_id, status)");
                 }
             }
         });
@@ -606,14 +620,18 @@ public final class AuctionDatabase {
         return out;
     }
 
-    /** Active auctions this player has bid on, winning or outbid. Only knows bids placed since {@code ra_bids} existed. */
-    public List<Listing> activeListingsBidOnBy(UUID bidderId) throws SQLException {
+    /**
+     * Active auctions this player has bid on, winning or outbid, from {@code profile} (null: a server without
+     * profiles) or before bids knew theirs. Only knows bids placed since {@code ra_bids} existed.
+     */
+    public List<Listing> activeListingsBidOnBy(UUID bidderId, UUID profile) throws SQLException {
         List<Listing> out = new ArrayList<>();
         String sql = "SELECT l.* FROM ra_listings l WHERE l.status='ACTIVE' AND EXISTS ("
-                + "SELECT 1 FROM ra_bids b WHERE b.listing_id = l.id AND b.bidder_id = ?) "
+                + "SELECT 1 FROM ra_bids b WHERE b.listing_id = l.id AND b.bidder_id = ? AND " + BID_ON + ") "
                 + "ORDER BY l.expires_at ASC";
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, bidderId.toString());
+            ps.setString(2, profile == null ? null : profile.toString());
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     out.add(mapListing(rs));
@@ -626,15 +644,33 @@ public final class AuctionDatabase {
     /** What the hub shows: active auctions the player bid on, how many of those they lead, and their own active listings. */
     public record HubCounts(int bids, int winning, int selling) { }
 
-    public HubCounts hubCounts(UUID player) throws SQLException {
+    private static final String BID_ON = "(b.profile_id IS NULL OR b.profile_id=?)";
+
+    /** How many active auctions the player bid on from any profile that isn't deleted. */
+    public int countBidOnBy(UUID bidder) throws SQLException {
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(
+                "SELECT COUNT(DISTINCT b.listing_id) FROM ra_bids b JOIN ra_listings l ON l.id=b.listing_id "
+                        + "WHERE b.bidder_id=? AND l.status='ACTIVE' AND (b.profile_id IS NULL OR b.profile_id<>?)")) {
+            ps.setString(1, bidder.toString());
+            ps.setString(2, AuctionTransactions.GONE.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
+    }
+
+    /** {@code profile}: the one the player is on, null on a server without profiles. */
+    public HubCounts hubCounts(UUID player, UUID profile) throws SQLException {
         String bidOn = "FROM ra_listings l WHERE l.status='ACTIVE' AND l.id IN "
-                + "(SELECT b.listing_id FROM ra_bids b WHERE b.bidder_id=?)";
-        String sql = "SELECT (SELECT COUNT(*) " + bidOn + "), (SELECT COUNT(*) " + bidOn + " AND l.top_bidder_id=?), "
-                + "(SELECT COUNT(*) FROM ra_listings WHERE status='ACTIVE' AND seller_id=?)";
+                + "(SELECT b.listing_id FROM ra_bids b WHERE b.bidder_id=? AND " + BID_ON + ")";
+        String sql = "SELECT (SELECT COUNT(*) " + bidOn + "), (SELECT COUNT(*) " + bidOn + " AND l.top_bidder_id=? AND " + AuctionTransactions.on("l.bidder_profile") + "), "
+                + "(SELECT COUNT(*) FROM ra_listings WHERE status='ACTIVE' AND seller_id=? AND " + AuctionTransactions.on("seller_profile") + ")";
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
             String id = player.toString();
-            for (int i = 1; i <= 4; i++) {
-                ps.setString(i, id);
+            String on = profile == null ? null : profile.toString();
+            String[] args = {id, on, id, on, id, on, on, id, on, on};
+            for (int i = 0; i < args.length; i++) {
+                ps.setString(i + 1, args[i]);
             }
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
@@ -995,7 +1031,7 @@ public final class AuctionDatabase {
 
     private static OfflineEvent mapEvent(ResultSet rs) throws SQLException {
         return new OfflineEvent(rs.getString("type"), rs.getString("item"), rs.getDouble("amount"),
-                rs.getLong("created_at"), rs.getString("currency"));
+                rs.getLong("created_at"), rs.getString("currency"), uuid(rs.getString("profile_id")));
     }
 
     /** The newest queued event's id, 0 when there are none; it only moves when an event is added or removed. */
@@ -1038,7 +1074,7 @@ public final class AuctionDatabase {
     public java.util.LinkedHashMap<Long, OfflineEvent> peekEvents(UUID player) throws SQLException {
         var out = new java.util.LinkedHashMap<Long, OfflineEvent>();
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(
-                "SELECT id, type, item, amount, created_at, currency FROM ra_events WHERE player_id=? ORDER BY created_at,id")) {
+                "SELECT id, type, item, amount, created_at, currency, profile_id FROM ra_events WHERE player_id=? ORDER BY created_at,id")) {
             ps.setString(1, player.toString());
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) out.put(rs.getLong("id"), mapEvent(rs));
@@ -1073,7 +1109,7 @@ public final class AuctionDatabase {
         var selected = new java.util.LinkedHashMap<Long, OfflineEvent>();
         try (Connection c = dataSource.getConnection()) {
             try (PreparedStatement ps = c.prepareStatement(
-                    "SELECT id, type, item, amount, created_at, currency FROM ra_events WHERE player_id=? ORDER BY created_at,id")) {
+                    "SELECT id, type, item, amount, created_at, currency, profile_id FROM ra_events WHERE player_id=? ORDER BY created_at,id")) {
                 ps.setString(1, player.toString());
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) selected.put(rs.getLong("id"), mapEvent(rs));
@@ -1092,11 +1128,7 @@ public final class AuctionDatabase {
         return out;
     }
 
-    public List<CollectionItem> collectionItems(UUID ownerId) throws SQLException {
-        return collectionItems(ownerId, null);
-    }
-
-    /** {@code profile}: only what the owner may have on it; null for everything. */
+    /** What the owner may have on {@code profile}; null on a server without profiles. */
     public List<CollectionItem> collectionItems(UUID ownerId, UUID profile) throws SQLException {
         List<CollectionItem> out = new ArrayList<>();
         String sql = "SELECT * FROM ra_collection WHERE owner_id=?" + REACHED + " ORDER BY created_at ASC";
@@ -1111,7 +1143,7 @@ public final class AuctionDatabase {
         return out;
     }
 
-    private static final String REACHED = " AND (? IS NULL OR profile_id IS NULL OR profile_id=?)";
+    private static final String REACHED = " AND " + AuctionTransactions.on("profile_id");
 
     private static void reachedBy(PreparedStatement ps, UUID owner, UUID profile) throws SQLException {
         ps.setString(1, owner.toString());
@@ -1123,8 +1155,15 @@ public final class AuctionDatabase {
         return text == null ? null : UUID.fromString(text);
     }
 
-    public int countCollectionItems(UUID ownerId) throws SQLException {
-        return countCollectionItems(ownerId, null);
+    /** Whichever profile they are on. */
+    public int countAllCollectionItems(UUID ownerId) throws SQLException {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT COUNT(*) FROM ra_collection WHERE owner_id=?")) {
+            ps.setString(1, ownerId.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
     }
 
     public int countCollectionItems(UUID ownerId, UUID profile) throws SQLException {
@@ -1171,6 +1210,7 @@ public final class AuctionDatabase {
                 UUID.fromString(rs.getString("owner_id")),
                 ItemSerialization.fromBase64(rs.getString("item_data")),
                 CollectionItem.Reason.valueOf(rs.getString("reason")),
-                rs.getLong("created_at"));
+                rs.getLong("created_at"),
+                uuid(rs.getString("profile_id")));
     }
 }

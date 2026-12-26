@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -30,7 +31,7 @@ import java.util.logging.Logger;
  * The libreforge triggers {@code auction_list}, {@code auction_bid}, {@code auction_sell} and {@code auction_buy},
  * for EcoQuests, EcoSkills, EcoBattlepass and the rest. Like the Bazaar's: {@code text} is the item's id,
  * {@code value} how many, {@code alt_value} the price or bid and {@code item} the item. They only reach players on
- * this server. Does nothing without libreforge, which eco plugins load while the server starts, so it is waited for.
+ * this server, on the RoyalSkyblock profile that listed, bid, sold or bought. Does nothing without libreforge, which eco plugins load while the server starts, so it is waited for.
  */
 public final class LibreforgeTriggers implements Listener {
 
@@ -40,11 +41,14 @@ public final class LibreforgeTriggers implements Listener {
 
     private final Logger logger;
     private final Function<ItemStack, String> itemId;
+    // whether the player is on this profile now
+    private final BiPredicate<UUID, UUID> onProfile;
     // null until registered; its class needs libreforge
     private Registered registered;
     private boolean failed;
 
-    public LibreforgeTriggers(Logger logger, Function<ItemStack, String> itemId) {
+    public LibreforgeTriggers(Logger logger, Function<ItemStack, String> itemId, BiPredicate<UUID, UUID> onProfile) {
+        this.onProfile = onProfile;
         this.logger = logger;
         this.itemId = itemId;
     }
@@ -72,26 +76,27 @@ public final class LibreforgeTriggers implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onListed(AuctionListedEvent event) {
-        fire(LIST, event.listing().sellerId(), event.listing(), event.listing().price());
+        fire(LIST, event.listing().sellerId(), event.listing().sellerProfile(), event.listing(), event.listing().price());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onBid(AuctionBidEvent event) {
-        fire(BID, event.bidderId(), event.listing(), event.amount());
+        fire(BID, event.bidderId(), event.bidderProfile(), event.listing(), event.amount());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onSold(AuctionSoldEvent event) {
-        fire(SELL, event.sellerId(), event.listing(), event.price());
-        fire(BUY, event.buyerId(), event.listing(), event.price());
+        fire(SELL, event.sellerId(), event.sellerProfile(), event.listing(), event.price());
+        fire(BUY, event.buyerId(), event.buyerProfile(), event.listing(), event.price());
     }
 
-    private void fire(String trigger, UUID who, AuctionListing listing, double price) {
+    private void fire(String trigger, UUID who, UUID profile, AuctionListing listing, double price) {
         if (registered == null || failed || listing == null) {
             return;
         }
         Player player = Bukkit.getPlayer(who);
-        if (player == null) {
+        // quests and skills are the profile's, so another one gets nothing
+        if (player == null || !onProfile.test(who, profile)) {
             return;
         }
         ItemStack item;

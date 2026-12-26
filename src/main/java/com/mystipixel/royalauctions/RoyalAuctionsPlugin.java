@@ -44,7 +44,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
+import com.mystipixel.royalauctions.command.ProfileAdmin;
 import com.mystipixel.royalauctions.hooks.SkyblockProfiles;
+import com.mystipixel.royalauctions.service.InOrder;
 import com.mystipixel.royalcommon.hooks.MayorsModifiers;
 import com.mystipixel.royalcommon.hooks.SkyblockSave;
 import com.mystipixel.royalcommon.config.BadYamlException;
@@ -53,6 +55,7 @@ import com.mystipixel.royalcommon.util.Startup;
 import org.bstats.bukkit.Metrics;
 import org.bstats.charts.SimplePie;
 import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -78,6 +81,8 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
     private GuiManager guiManager;
     private TextInput textInput;
     private Workers workers;
+    private SkyblockProfiles profiles;
+    private OfflineEventNotifier notifier;
 
     private BukkitTask expiryTask;
     private BukkitTask recoveryTask;
@@ -154,7 +159,8 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         }
 
         // not in finishEnable: libreforge must know the triggers before it reads the configs that use them
-        LibreforgeTriggers triggers = new LibreforgeTriggers(getLogger(), categories::keyOf);
+        LibreforgeTriggers triggers = new LibreforgeTriggers(getLogger(), categories::keyOf,
+                (player, profile) -> service != null && service.isOn(player, profile));
         getServer().getPluginManager().registerEvents(triggers, this);
         triggers.registerIfEnabled(getServer().getPluginManager().getPlugin(LibreforgeTriggers.LIBREFORGE));
 
@@ -215,25 +221,30 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         });
         // economies that keep their data in eco are saved with the profile; does nothing without RoyalSkyblock
         service.balanceSaver(skyblockSave::saveNow);
-        SkyblockProfiles profiles = new SkyblockProfiles(this,
-                player -> service.busy(player.getUniqueId()) ? messages.text("exchange.finish-first") : null,
-                player -> guiManager.leaveProfile(player),
-                new SkyblockProfiles.Changes() {
-                    @Override
-                    public void moved(java.util.UUID player, java.util.UUID from, java.util.UUID to) {
-                        service.profileMoved(player, from, to);
-                    }
+        var stats = new com.mystipixel.royalauctions.service.PlayerStats(service);
+        this.profiles = new SkyblockProfiles(this, new SkyblockProfiles.Handler() {
+            @Override
+            public String waitReason(Player player) {
+                return service.busy(player.getUniqueId()) ? messages.text("exchange.finish-first") : null;
+            }
 
-                    @Override
-                    public void claimed(java.util.UUID former, java.util.UUID profile, org.bukkit.entity.Player heir) {
-                        service.profileClaimed(former, profile, heir);
-                    }
-                });
+            @Override
+            public void leaving(Player player) {
+                guiManager.leaveProfile(player);
+            }
+
+            @Override
+            public void entered(Player player, boolean join) {
+                stats.forget(player.getUniqueId());
+                notifier.entered(player.getUniqueId(), join);
+            }
+
+            @Override
+            public void oldDataWaits(Player player) {
+                messages.send(player, "collection.old-waits");
+            }
+        });
         service.profiles(profiles);
-        getServer().getPluginManager().registerEvents(profiles, this);
-        profiles.connect();
-        // Bukkit cancels this main-thread task on disable. No async Vault calls.
-        getServer().getScheduler().runTaskTimer(this, service::retryPayments, 600L, 600L);
         this.menus = new MenuManager(this);
         this.textInput = new TextInput(this, messages);
         getServer().getPluginManager().registerEvents(textInput, this);
@@ -244,9 +255,20 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
                 new com.mystipixel.royalauctions.gui.AuctionHouseApi(guiManager), this, ServicePriority.Normal);
 
         getServer().getPluginManager().registerEvents(new AuctionGuiListener(guiManager), this);
-        var notifier = new OfflineEventNotifier(this, database, messages, currencies, config, workers, service::profile);
-        getServer().getPluginManager().registerEvents(notifier, this);
+        this.notifier = new OfflineEventNotifier(this, database, messages, currencies, config, workers, profiles);
         service.eventNotifier(notifier::notifyOnline);
+        try {
+            // everything the callbacks use exists by now, and nothing below runs without knowing whose things are whose
+            profiles.start(database.tx(), database.transactions(), new InOrder(workers::async), workers::sync, serverId);
+        } catch (SQLException | IOException | RuntimeException e) {
+            getLogger().log(Level.SEVERE, "Can't tell which auctions belong to which profile; disabling RoyalAuctions", e);
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+        getServer().getPluginManager().registerEvents(profiles, this);
+        getServer().getPluginManager().registerEvents(notifier, this);
+        // Bukkit cancels this main-thread task on disable. No async Vault calls.
+        getServer().getScheduler().runTaskTimer(this, service::retryPayments, 600L, 600L);
         service.lease(database.lease(serverId));
         if (database.type() == AuctionDatabase.Type.MYSQL) {
             // a sale or outbid on another server leaves its notice in the database for whoever is online here
@@ -257,7 +279,8 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
             watchForSameServerId();
         }
 
-        AuctionCommand command = new AuctionCommand(this, guiManager, messages);
+        AuctionCommand command = new AuctionCommand(this, guiManager, messages,
+                new ProfileAdmin(profiles.scope(), database.transactions(), workers, messages, getLogger()));
         if (getCommand("auctionhouse") != null) {
             getCommand("auctionhouse").setExecutor(command);
             getCommand("auctionhouse").setTabCompleter(command);
@@ -289,7 +312,6 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         }, 100L);
 
         if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-            var stats = new com.mystipixel.royalauctions.service.PlayerStats(service);
             getServer().getPluginManager().registerEvents(new Listener() {
                 @EventHandler
                 public void onQuit(org.bukkit.event.player.PlayerQuitEvent event) {
@@ -392,6 +414,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         if (recoveryTask != null) recoveryTask.cancel();
         if (eventPollTask != null) eventPollTask.cancel();
         // Finish (or durably decline) every in-flight exchange before storage closes.
+        if (profiles != null) profiles.stop();
         if (service != null) service.finishSaves();
         if (workers != null) workers.shutdown(SHUTDOWN_WAIT_MILLIS);
         if (service != null) service.releaseLeases();

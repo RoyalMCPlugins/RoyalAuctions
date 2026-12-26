@@ -26,11 +26,11 @@ public final class AuctionCommand implements CommandExecutor, TabCompleter {
     private final MessageManager messages;
     private final AdminCommand admin;
 
-    public AuctionCommand(RoyalAuctionsPlugin plugin, GuiManager gui, MessageManager messages) {
+    public AuctionCommand(RoyalAuctionsPlugin plugin, GuiManager gui, MessageManager messages, ProfileAdmin profiles) {
         this.plugin = plugin;
         this.gui = gui;
         this.messages = messages;
-        this.admin = new AdminCommand(gui, messages);
+        this.admin = new AdminCommand(gui, messages, profiles);
     }
 
     @Override

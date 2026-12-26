@@ -82,15 +82,16 @@ public final class BidsGui extends AuctionGui {
         lore.add("");
         lore.add(manager.t("ends-in", "time", manager.endsIn(listing)));
         lore.add("");
-        if (winning && manager.onOtherProfile(player, listing.bidderProfile())) {
-            lore.add(manager.t("other-profile"));
+        if (!winning && player.getUniqueId().equals(listing.topBidderId())) {
+            lore.add(manager.t("other-profile-leads"));
         }
         lore.add(manager.t(winning && listing.status() == ListingStatus.SOLD ? "won" : !listing.isOpen() ? "listing-ended" : winning ? "winning" : "click-bid-again"));
         return GuiUtil.appendLore(manager.listingItem(listing), lore);
     }
 
     private boolean isTopBidder(Listing listing) {
-        return listing.topBidderId() != null && listing.topBidderId().equals(player.getUniqueId());
+        return listing.topBidderId() != null && listing.topBidderId().equals(player.getUniqueId())
+                && !manager.onOtherProfile(player, listing.bidderProfile());
     }
 
     private int topBidCount() {

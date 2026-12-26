@@ -31,8 +31,10 @@ import static org.mockito.Mockito.*;
 class OfflineEventNotifierTest {
     @TempDir Path folder;
     JavaPlugin plugin; AuctionDatabase db; MessageManager messages; VaultHook vault; PluginConfig config;
+    Profiles profiles = Profiles.NONE;
     OfflineEventNotifier notifier; Player player; MockedStatic<Bukkit> bukkit;
     final UUID id = UUID.randomUUID();
+    Currencies currencies;
 
     @BeforeEach void setup() throws Exception {
         plugin = mock(JavaPlugin.class); messages = mock(MessageManager.class); vault = mock(VaultHook.class);
@@ -48,8 +50,8 @@ class OfflineEventNotifierTest {
         when(scheduler.runTaskLater(eq(plugin), any(Runnable.class), anyLong())).thenAnswer(i -> { ((Runnable) i.getArgument(1)).run(); return mock(BukkitTask.class); });
         db = new AuctionDatabase(folder.toFile(), new YamlConfiguration(), Logger.getLogger("test")); db.init();
         when(vault.fractionalDigits()).thenReturn(-1);
-        Currencies currencies = new Currencies(vault, config, messages, Logger.getLogger("test")); currencies.refresh(java.util.List.of());
-        notifier = new OfflineEventNotifier(plugin, db, messages, currencies, config, new Workers(plugin, Runnable::run), player -> null);
+        currencies = new Currencies(vault, config, messages, Logger.getLogger("test")); currencies.refresh(java.util.List.of());
+        notifier = new OfflineEventNotifier(plugin, db, messages, currencies, config, new Workers(plugin, Runnable::run), profiles);
     }
 
     @AfterEach void close() { db.close(); bukkit.close(); }
@@ -139,5 +141,46 @@ class OfflineEventNotifierTest {
         when(player.isOnline()).thenReturn(false);
         join();
         verifyNoInteractions(messages);
+    }
+
+    // -- Profiles
+
+    final UUID apple = UUID.randomUUID(), berry = UUID.randomUUID();
+    void onProfile() {
+        profiles = mock(Profiles.class);
+        when(profiles.active(id)).thenReturn(apple);
+        when(profiles.names(id)).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(java.util.Map.of(apple, "Apple", berry, "Berry")));
+        when(messages.text("away.on-profile", "profile", "Berry")).thenReturn(" (Berry)");
+        notifier = new OfflineEventNotifier(plugin, db, messages, currencies, config, new Workers(plugin, Runnable::run), profiles);
+    }
+    void event(String type, String item, double amount, UUID profile) throws Exception {
+        db.addEvent(id, type, item, amount, 1);
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db"));
+             var ps = c.prepareStatement("UPDATE ra_events SET profile_id=? WHERE id=(SELECT MAX(id) FROM ra_events)")) {
+            ps.setString(1, profile == null ? null : profile.toString()); ps.executeUpdate();
+        }
+    }
+
+    @Test void aNoticeNamesAnotherProfileOnly() throws Exception {
+        onProfile();
+        event(OfflineEvent.WON, "Here", 5, apple); event(OfflineEvent.WON, "There", 5, berry); event(OfflineEvent.WON, "Gone", 5, UUID.randomUUID());
+        event(OfflineEvent.EXPIRED, null, 1, apple); event(OfflineEvent.EXPIRED, null, 1, berry); event(OfflineEvent.EXPIRED, null, 1, berry);
+        join();
+        for (String item : java.util.List.of("Here", "There (Berry)", "Gone"))
+            verify(messages).send(eq(player), eq("away.won"), eq("item"), eq(item), eq("amount"), any());
+        verify(messages).send(player, "away.expired", "count", "1");
+        verify(messages).send(player, "away.expired-elsewhere", "count", "2", "profile", "Berry");
+    }
+
+    @Test void whatWaitsIsMentionedOnceTheProfileIsLoaded() throws Exception {
+        onProfile(); itemInCollection();
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
+            s.executeUpdate("UPDATE ra_collection SET profile_id='" + berry + "'");
+        }
+        join(); notifier.entered(id, true);
+        verify(messages, never()).send(eq(player), eq("collection.waiting"), anyString(), anyString(), anyString(), anyString());
+        when(profiles.active(id)).thenReturn(berry);
+        notifier.entered(id, false);
+        verify(messages).send(eq(player), eq("collection.waiting"), eq("items"), eq("1"), eq("earnings"), any());
     }
 }

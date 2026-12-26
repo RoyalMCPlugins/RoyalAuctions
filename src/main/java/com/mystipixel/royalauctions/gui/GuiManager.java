@@ -3,7 +3,6 @@ package com.mystipixel.royalauctions.gui;
 import com.mystipixel.royalauctions.api.AuctionCurrency;
 import com.mystipixel.royalauctions.api.AuctionMenus;
 import com.mystipixel.royalauctions.api.AuctionPreActionEvent.Action;
-import com.mystipixel.royalauctions.data.AuctionTransactions;
 import com.mystipixel.royalauctions.data.CollectionItem;
 import com.mystipixel.royalauctions.category.CategoryManager;
 import com.mystipixel.royalauctions.config.PluginConfig;
@@ -78,7 +77,7 @@ public final class GuiManager {
     }
 
     public void openHub(Player player) {
-        if (drawnElsewhere(other -> other.hub(player))) return;
+        if (!service.ready(player) || drawnElsewhere(other -> other.hub(player))) return;
         int ticket = ticket(player);
         service.loadHubCounts(player.getUniqueId(), counts -> {
             if (!current(player, ticket)) return;
@@ -93,7 +92,7 @@ public final class GuiManager {
     }
 
     public void openBids(Player player, int page) {
-        if (drawnElsewhere(other -> other.bids(player))) return;
+        if (!service.ready(player) || drawnElsewhere(other -> other.bids(player))) return;
         int ticket = ticket(player);
         service.loadBidListings(player.getUniqueId(), listings -> {
             if (!current(player, ticket)) return;
@@ -101,6 +100,7 @@ public final class GuiManager {
             gui.populate(page);
             player.openInventory(gui.getInventory());
             playOpen(player, "bids");
+            if (page == 0) service.tellOtherAuctions(player, true, listings.size());
         });
     }
 
@@ -174,12 +174,12 @@ public final class GuiManager {
 
     /** Whether what belongs to {@code profile} goes to another profile than the one the player is on. */
     public boolean onOtherProfile(Player player, UUID profile) {
-        return !AuctionTransactions.reaches(service.profile(player.getUniqueId()), profile);
+        return !service.isOn(player.getUniqueId(), profile);
     }
 
     public void openCollection(Player player) {
         openCollection(player, 0);
-        service.tellElsewhere(player);
+        if (service.isKnown(player.getUniqueId())) service.tellElsewhere(player);
     }
 
     // Re-reads the listing so the bid screen offers the current minimum bid, not the one captured earlier.
@@ -196,7 +196,7 @@ public final class GuiManager {
     }
 
     public void openCollection(Player player, int page) {
-        if (drawnElsewhere(other -> other.collection(player))) return;
+        if (!service.ready(player) || drawnElsewhere(other -> other.collection(player))) return;
         int ticket = ticket(player);
         service.loadCollection(player.getUniqueId(), items -> {
             if (!current(player, ticket)) return;
@@ -222,13 +222,14 @@ public final class GuiManager {
     }
 
     public void openListings(Player player, int page) {
-        if (drawnElsewhere(other -> other.listings(player))) return;
+        if (!service.ready(player) || drawnElsewhere(other -> other.listings(player))) return;
         int ticket = ticket(player);
-        service.loadSellerListings(player.getUniqueId(), listings -> {
+        service.loadOwnListings(player.getUniqueId(), listings -> {
             if (!current(player, ticket)) return;
             ListingsGui gui = new ListingsGui(this, player, listings);
             gui.populate(page);
             player.openInventory(gui.getInventory());
+            if (page == 0) service.tellOtherAuctions(player, false, listings.size());
         });
     }
 
