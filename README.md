@@ -471,7 +471,7 @@ Payments and profile changes:
 - Sale money and bid refunds are only paid while the player is online on their profile, because a payment
   to someone offline would land on whichever profile they were last on. It arrives a few seconds after they
   join or change profile, or within a minute.
-  On another profile they are told of the sale or the refund at once, with the name of the profile it is for.
+  On another profile they are told of a sale or of being outbid at once, with the name of the profile it is for.
 - A player can't change profile while a bid, purchase, listing or claim of theirs is still going through.
 - Taking an item out of an inventory, or putting one in, counts as done once RoyalSkyblock has saved the
   profile, so a crash can't copy or lose it. If the save fails, the item is moved back.
