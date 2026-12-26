@@ -1,5 +1,7 @@
 package com.mystipixel.royalauctions.hooks;
 
+import com.mystipixel.royalauctions.data.AuctionTransactions;
+import com.mystipixel.royalcommon.hooks.EconGuardReporter;
 import org.bukkit.Bukkit;
 import org.bukkit.inventory.ItemStack;
 
@@ -11,62 +13,36 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Optional EconGuard integration, by reflection against its {@code EconGuard.record(...)} bridge so
- * there is no build-time dependency. Every call is a no-op when EconGuard is absent or too old. Bids
- * and purchases first pass {@link #allow}, EconGuard's {@code allowTrade} veto.
+ * Optional EconGuard integration. Every call is a no-op when EconGuard is absent or too old. Bids and purchases first
+ * pass {@link #allow}, EconGuard's {@code allowTrade} veto. Reports carry the RoyalSkyblock profile the money or item
+ * was on and the other player's, null where there is none or it isn't known; an older EconGuard gets them without.
  */
 public final class EconGuardHook {
 
     private static final String SOURCE_AUCTION = "auction";
 
-    private final Method bridge;
+    private final EconGuardReporter reporter;
     private final Method veto;
-    private final Method purchaseBridge;
-    private final Method saleBridge;
     private final Logger logger;
     private final AtomicBoolean vetoFailureLogged = new AtomicBoolean();
-    private final AtomicBoolean purchaseFailureLogged = new AtomicBoolean();
 
     public EconGuardHook(Logger logger) {
         this.logger = logger;
+        this.reporter = new EconGuardReporter(logger);
         Method resolved = null;
-        Method resolvedVeto = null;
-        Method resolvedPurchase = null;
-        Method resolvedSale = null;
-        if (Bukkit.getPluginManager().isPluginEnabled("EconGuard")) {
+        if (reporter.isPresent()) {
             try {
-                Class<?> econGuard = Class.forName("com.mystipixel.econguard.api.EconGuard");
-                resolved = econGuard.getMethod("record",
-                        UUID.class, String.class, String.class, String.class,
-                        double.class, boolean.class, double.class,
-                        UUID.class, String.class, String.class, String.class);
-                try {
-                    resolvedPurchase = econGuard.getMethod("recordPurchase", UUID.class, String.class, UUID.class,
-                            String.class, String.class, double.class, List.class, String.class);
-                    resolvedSale = econGuard.getMethod("recordSaleIncome", UUID.class, String.class, String.class,
-                            String.class, double.class, UUID.class, String.class, String.class, List.class);
-                } catch (NoSuchMethodException oldEconGuard) {
-                    // Predates weighing sales: money is still reported.
-                    resolvedPurchase = null;
-                    resolvedSale = null;
-                }
-                try {
-                    resolvedVeto = econGuard.getMethod("allowTrade", UUID.class);
-                } catch (NoSuchMethodException oldEconGuard) {
-                    // Predates the veto bridge: reporting still works, allow() permits.
-                }
-            } catch (Throwable ignored) {
-                // EconGuard missing or predates the bridge - stay a no-op.
+                resolved = Bukkit.getPluginManager().getPlugin("EconGuard").getClass().getClassLoader()
+                        .loadClass("com.mystipixel.econguard.api.EconGuard").getMethod("allowTrade", UUID.class);
+            } catch (ReflectiveOperationException | LinkageError oldEconGuard) {
+                // Predates the veto bridge: reporting still works, allow() permits.
             }
         }
-        this.bridge = resolved;
-        this.veto = resolvedVeto;
-        this.purchaseBridge = resolvedPurchase;
-        this.saleBridge = resolvedSale;
+        this.veto = resolved;
     }
 
     public boolean isPresent() {
-        return bridge != null;
+        return reporter.isPresent();
     }
 
     /** Whether the installed EconGuard exposes the pre-trade veto (its enforcement decides the rest). */
@@ -95,18 +71,10 @@ public final class EconGuardHook {
      * the gift it is. Does nothing on an EconGuard that does not weigh sales. Never throws.
      */
     public void purchased(UUID buyer, String buyerName, UUID seller, String sellerName, double paid,
-                          ItemStack item, String itemName) {
-        if (purchaseBridge == null || item == null) {
-            return;
-        }
-        try {
-            purchaseBridge.invoke(null, buyer, buyerName, seller, sellerName, SOURCE_AUCTION, paid,
-                    List.of(item), describe(item, itemName));
-        } catch (Throwable failure) {
-            if (purchaseFailureLogged.compareAndSet(false, true)) {
-                logger.log(Level.WARNING, "EconGuard could not be told what a buyer received; sales are still"
-                        + " reported by their payout. Further failures are not logged.", failure);
-            }
+                          ItemStack item, String itemName, UUID buyerProfile, UUID sellerProfile) {
+        if (item != null) {
+            reporter.recordPurchase(buyer, buyerName, seller, sellerName, SOURCE_AUCTION, paid, List.of(item),
+                    describe(item, itemName), text(buyerProfile), text(sellerProfile));
         }
     }
 
@@ -114,18 +82,12 @@ public final class EconGuardHook {
      * Reports a seller's payout with the item it was for, so EconGuard checks what was paid above the
      * item's worth. Falls back to the plain money report when EconGuard is older or the item is unknown.
      */
-    public void saleIncome(UUID seller, String sellerName, String action, double amount,
-                           UUID buyer, String buyerName, String itemName, ItemStack item) {
-        if (saleBridge != null && item != null) {
-            try {
-                saleBridge.invoke(null, seller, sellerName, SOURCE_AUCTION, action, amount, buyer, buyerName,
-                        itemName, List.of(item));
-                return;
-            } catch (Throwable failed) {
-                // report it the plain way rather than lose the row
-            }
+    public void saleIncome(UUID seller, String sellerName, String action, double amount, UUID buyer, String buyerName,
+                           String itemName, ItemStack item, UUID sellerProfile, UUID buyerProfile) {
+        if (item == null || !reporter.recordSaleIncome(seller, sellerName, SOURCE_AUCTION, action, amount, buyer, buyerName,
+                itemName, List.of(item), text(sellerProfile), text(buyerProfile))) {
+            report(seller, sellerName, action, amount, true, buyer, buyerName, itemName, sellerProfile, buyerProfile);
         }
-        report(seller, sellerName, action, amount, true, buyer, buyerName, itemName);
     }
 
     private static String describe(ItemStack item, String itemName) {
@@ -133,19 +95,18 @@ public final class EconGuardHook {
         return itemName == null || itemName.isBlank() ? text : text + " \"" + itemName + "\"";
     }
 
+    // a deleted profile is told as unknown: its id is gone
+    private static String text(UUID profile) {
+        return profile == null || AuctionTransactions.GONE.equals(profile) ? null : profile.toString();
+    }
+
     /**
      * Fire-and-forget report of a money movement. {@code amount} is positive; {@code incoming} is true
      * when the money goes to {@code player}; {@code counterparty} may be null. Never throws.
      */
-    public void report(UUID player, String playerName, String action, double amount, boolean incoming,
-                       UUID counterparty, String counterpartyName, String item) {
-        if (bridge == null) {
-            return;
-        }
-        try {
-            bridge.invoke(null, player, playerName, SOURCE_AUCTION, action, amount, incoming,
-                    Double.NaN, counterparty, counterpartyName, item, null);
-        } catch (Throwable ignored) {
-        }
+    public void report(UUID player, String playerName, String action, double amount, boolean incoming, UUID counterparty,
+                       String counterpartyName, String item, UUID profile, UUID counterpartyProfile) {
+        reporter.record(player, playerName, SOURCE_AUCTION, action, amount, incoming, Double.NaN, counterparty,
+                counterpartyName, item, null, text(profile), text(counterpartyProfile));
     }
 }

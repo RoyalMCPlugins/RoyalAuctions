@@ -253,6 +253,7 @@ admin:
   unbound: "{prefix}&aWhat &f{player} &ahad on profiles that are gone is on &f{profile} &anow."
   # The same command once RoyalSkyblock was removed for good.
   unbind-confirm-removed: "{prefix}&eThis server has no profiles any more. &f/ah admin unbind {player} confirm &egives them what they had on each of theirs."
+  unbind-not-confirmed: "{prefix}&eFirst confirm that RoyalSkyblock was removed for good: &f/ah admin skyblock-removed confirm&e, then restart."
   old-data-none: "{prefix}&7Nobody has auction items or money without a profile."
   old-data: "{prefix}&eWithout a profile: &f{players}&e. &f/ah admin old-data <player> &emoves theirs to their oldest own profile that is not Ironman."
   # What came of moving a player's things.

@@ -5,6 +5,7 @@ import com.mystipixel.royalauctions.message.MessageManager;
 import com.mystipixel.royalauctions.service.Workers;
 import com.mystipixel.royalcommon.profile.ProfileScope;
 import com.mystipixel.royalcommon.profile.ProfileScope.Outcome;
+import com.mystipixel.royalcommon.profile.Skyblock;
 import com.mystipixel.royalcommon.profile.SkyblockProfile;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
@@ -65,7 +66,7 @@ public final class ProfileAdmin {
 
     /** Hands out what is left on profiles that aren't the player's any more. {@code target}: a name or id, or null. */
     void unbind(CommandSender sender, UUID player, String name, String target, boolean confirmed) {
-        if (scope.isPerPlayer()) {
+        if (scope.isPerPlayer() || scope.skyblock().state() == Skyblock.State.ABSENT) {
             if (target != null || !confirmed) {
                 messages.send(sender, "admin.unbind-confirm-removed", "player", name);
             } else {
@@ -137,6 +138,8 @@ public final class ProfileAdmin {
         scope.handBack(player, profiles.get(next)).thenAccept(outcome -> {
             if (outcome == Outcome.MOVED || outcome == Outcome.NOTHING_THERE) {
                 handBack(sender, player, name, profiles, next + 1);
+            } else if (outcome == Outcome.NOT_NOW) {
+                messages.send(sender, "admin.unbind-not-confirmed");
             } else {
                 tell(sender, name, outcome);
             }

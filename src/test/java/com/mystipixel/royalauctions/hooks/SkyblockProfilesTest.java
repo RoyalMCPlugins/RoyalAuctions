@@ -340,6 +340,7 @@ class SkyblockProfilesTest {
         assertTrue(profiles.blocked(ann, Action.COLLECT));
         assertFalse(profiles.payable(ann, null));
         assertFalse(profiles.payable(ann, apple));
+        assertEquals(Outcome.NOT_NOW, get(profiles.scope().handBack(ann, apple)));
         assertTrue(profiles.scope().confirmRemoval("staff"));
         start(Skyblock.State.ABSENT);
         skyblock.serverStarted();

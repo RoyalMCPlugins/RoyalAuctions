@@ -29,7 +29,8 @@ public final class AuctionTransactions {
     }
     public record Reservation(Operation operation, Listing listing, CollectionItem item) { }
     // itemData: the sold item, Base64, decoded only for a receipt. tax: already taken from the payout
-    public record PaymentContext(UUID buyer, String itemName, String itemData, boolean auction, double tax) { }
+    /** {@code buyerProfile}: null also for a sale from before it was stored. */
+    public record PaymentContext(UUID buyer, UUID buyerProfile, String itemName, String itemData, boolean auction, double tax) { }
     public static final class Rejected extends SQLException {
         /** Key under {@code exchange.reasons.} in messages.yml; values fill its placeholders. */
         public final String key;
@@ -141,9 +142,9 @@ public final class AuctionTransactions {
     }
     public PaymentContext paymentContext(UUID listingId) throws SQLException {
         try (Connection c = source.getConnection(); PreparedStatement ps = statement(c,
-                "SELECT buyer_id,display_name,item_data,type,tax_paid FROM ra_listings WHERE id=?", listingId); ResultSet rs = ps.executeQuery()) {
+                "SELECT buyer_id,bidder_profile,display_name,item_data,type,tax_paid FROM ra_listings WHERE id=?", listingId); ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) throw new Rejected("payment-listing-gone");
-            return new PaymentContext(uuid(rs.getString("buyer_id")), rs.getString("display_name"),
+            return new PaymentContext(uuid(rs.getString("buyer_id")), uuid(rs.getString("bidder_profile")), rs.getString("display_name"),
                     rs.getString("item_data"), "AUCTION".equals(rs.getString("type")), rs.getDouble("tax_paid"));
         }
     }
@@ -413,8 +414,8 @@ public final class AuctionTransactions {
     }
     private void settle(Connection c, Listing l, UUID buyer, String name, UUID profile, double price) throws SQLException {
         double tax = taxTerms(c, l.id()).map(t -> t.taxOn(price)).orElse(0.0);
-        update(c, "UPDATE ra_listings SET status='SOLD',buyer_id=?,sold_at=?,tax_paid=? WHERE id=?",
-                buyer, System.currentTimeMillis(), tax, l.id());
+        update(c, "UPDATE ra_listings SET status='SOLD',buyer_id=?,bidder_profile=?,sold_at=?,tax_paid=? WHERE id=?",
+                buyer, profile, System.currentTimeMillis(), tax, l.id());
         addItem(c, key("settlement/" + l.id()), buyer, profile, l.itemData(), CollectionItem.Reason.PURCHASE, System.currentTimeMillis());
         boolean held = announceHeldSales.getAsBoolean();
         // the seller is paid the price less the tax; the tax leaves the economy

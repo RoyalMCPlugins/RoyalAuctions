@@ -83,8 +83,8 @@ class AuctionServicePaymentTest {
     @Test void rejectedSellerCreditRemainsOwedAndIsNotAuditedAsPaid() throws Exception {
         service.purchase(buyer, seed(ListingType.BIN), () -> {}); service.recover();
         assertEquals(AuctionTransactions.State.READY, owed().state()); assertEquals(1, db.collectionItems(buyerId, null).size());
-        verify(guard, never()).report(eq(sellerId), any(), eq("sale"), anyDouble(), eq(true), any(), any(), any());
-        verify(guard, never()).saleIncome(eq(sellerId), any(), any(), anyDouble(), any(), any(), any(), any());
+        verify(guard, never()).report(eq(sellerId), any(), eq("sale"), anyDouble(), eq(true), any(), any(), any(), any(), any());
+        verify(guard, never()).saleIncome(eq(sellerId), any(), any(), anyDouble(), any(), any(), any(), any(), any(), any());
         verify(vault).withdraw(buyer, 50); verify(vault).deposit(seller, 50);
     }
     @Test void pendingSellerCreditRetriesAfterRestartWithoutChargingBuyerAgain() throws Exception {
@@ -94,7 +94,7 @@ class AuctionServicePaymentTest {
         verify(vault).withdraw(buyer, 50); verify(vault, times(2)).deposit(seller, 50);
         assertTrue(db.transactions().pending(50).isEmpty());
         // the payout goes to EconGuard with the item it was for, once
-        verify(guard).saleIncome(eq(sellerId), eq("seller"), eq("sale"), eq(50d), eq(buyerId), eq("buyer"), eq("test item"), any());
+        verify(guard).saleIncome(eq(sellerId), eq("seller"), eq("sale"), eq(50d), eq(buyerId), eq("buyer"), eq("test item"), any(), any(), any());
 
     }
     @Test void rejectedOutbidRefundIsPersistedWithoutClaimingRefundSuccess() throws Exception {
@@ -102,13 +102,13 @@ class AuctionServicePaymentTest {
         complete(db.transactions().reserveBid(l.id(), buyerId, "buyer", 50, amount -> 10, 0, "fixture").operation());
         Player next = player(UUID.randomUUID(), "next"); service.placeBid(next, l, 60, () -> {}); service.recover();
         assertEquals(buyerId, owed().player()); assertEquals(50, owed().amount()); verify(vault).deposit(buyer, 50);
-        verify(guard, never()).report(any(), any(), eq("bid-refund"), anyDouble(), eq(true), any(), any(), any());
+        verify(guard, never()).report(any(), any(), eq("bid-refund"), anyDouble(), eq(true), any(), any(), any(), any(), any());
     }
     @Test void expiryPayoutRejectionLeavesRecoverableCredit() throws Exception {
         Listing l = seed(ListingType.AUCTION); service.placeBid(buyer, l, 50, () -> {});
         sql("UPDATE ra_listings SET expires_at=0"); service.sweepExpired(); service.recover();
         assertEquals(AuctionTransactions.State.READY, owed().state()); assertEquals(1, db.collectionItems(buyerId, null).size());
-        verify(guard, never()).report(any(), any(), eq("auction-sale"), anyDouble(), eq(true), any(), any(), any());
+        verify(guard, never()).report(any(), any(), eq("auction-sale"), anyDouble(), eq(true), any(), any(), any(), any(), any());
         when(vault.deposit(seller, 50)).thenReturn(true); sql("UPDATE ra_operations SET updated_at=0 WHERE state='READY'"); service.recover();
         assertTrue(db.transactions().pending(50).isEmpty());
     }
@@ -232,7 +232,7 @@ class AuctionServicePaymentTest {
         var console = mock(org.bukkit.command.CommandSender.class); when(console.getName()).thenReturn("CONSOLE");
         service.adminRemove(console, l.id(), true); service.recover();
         verify(vault).deposit(buyer, 80); verify(vault, never()).deposit(eq(seller), anyDouble());
-        verify(guard).report(eq(buyerId), any(), eq("bid-refund"), eq(80d), eq(true), any(), any(), any());
+        verify(guard).report(eq(buyerId), any(), eq("bid-refund"), eq(80d), eq(true), any(), any(), any(), any(), any());
         assertEquals(1, db.collectionItems(sellerId, null).size()); assertTrue(db.collectionItems(buyerId, null).isEmpty());
         assertEquals(ListingStatus.CANCELLED, db.getListing(l.id()).orElseThrow().status());
         assertEquals(List.of(OfflineEvent.REMOVED), events(sellerId)); assertEquals(List.of(OfflineEvent.REFUND), events(buyerId));
