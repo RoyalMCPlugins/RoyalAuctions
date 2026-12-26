@@ -111,7 +111,7 @@ public final class GuiManager {
         int ticket = ticket(player);
         service.findSeller(name, seller -> {
             if (!current(player, ticket)) return;
-            if (seller == null) messages.send(player, "general.unknown-player", "player", name);
+            if (seller == null) messages.send(player, "general.no-such-seller", "player", name);
             else openSeller(player, seller.id(), seller.name());
         });
     }

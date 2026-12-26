@@ -932,18 +932,21 @@ public final class AuctionService {
     }
 
     /**
-     * For staff: the one player the auction house has under this name. With several (names get changed and
-     * reused) nobody is picked, since a wrong pick could take down someone else's listings.
+     * For staff, a name only the database knows: tells the sender which ids it is stored with. Names get changed
+     * and reused, so even a single match can be someone else: only looking ({@code view}, else null) goes on with it.
      */
-    public void adminFind(org.bukkit.command.CommandSender sender, String name, Consumer<UUID> callback) {
+    public void adminFind(org.bukkit.command.CommandSender sender, String name, Consumer<UUID> view) {
         async(() -> {
             try {
                 java.util.Set<UUID> found = db.playersNamed(name);
                 sync(() -> {
-                    if (found.size() == 1) callback.accept(found.iterator().next());
-                    else if (found.isEmpty()) messages.send(sender, "general.unknown-player", "player", name);
-                    else messages.send(sender, "admin.several-players", "player", name,
-                                "ids", String.join(", ", found.stream().limit(ADMIN_PAGE).map(UUID::toString).toList()));
+                    if (found.isEmpty()) {
+                        messages.send(sender, "general.unknown-player", "player", name);
+                        return;
+                    }
+                    messages.send(sender, "admin.name-from-database", "player", name,
+                            "ids", String.join(", ", found.stream().limit(ADMIN_PAGE).map(UUID::toString).toList()));
+                    if (view != null && found.size() == 1) view.accept(found.iterator().next());
                 });
             } catch (Exception e) { adminFailure(sender, e); }
         });

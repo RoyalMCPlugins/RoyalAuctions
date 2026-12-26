@@ -43,7 +43,7 @@ final class AdminCommand {
             case "view" -> {
                 Integer page = args.length > 3 ? page(args[3]) : Integer.valueOf(1);
                 if (args.length < 3 || page == null) usage(sender);
-                else player(sender, args[2], seller -> service.adminView(sender, seller, args[2], page));
+                else player(sender, args[2], true, seller -> service.adminView(sender, seller, args[2], page));
             }
             case "remove" -> {
                 boolean delete = args.length == 5 && args[3].equalsIgnoreCase("delete") && args[4].equalsIgnoreCase("confirm");
@@ -59,7 +59,7 @@ final class AdminCommand {
                 } else if (args[2].equals("*")) {
                     service.adminRemoveAll(sender, null);
                 } else {
-                    player(sender, args[2], seller -> service.adminRemoveAll(sender, seller));
+                    player(sender, args[2], false, seller -> service.adminRemoveAll(sender, seller));
                 }
             }
             case "unbind" -> {
@@ -68,12 +68,12 @@ final class AdminCommand {
                 // a profile's name may have spaces
                 String target = words > 3 ? String.join(" ", Arrays.copyOfRange(args, 3, words)) : null;
                 if (args.length < 3) usage(sender);
-                else player(sender, args[2], player -> profiles.unbind(sender, player, args[2], target, confirmed));
+                else player(sender, args[2], false, player -> profiles.unbind(sender, player, args[2], target, confirmed));
             }
             case "old-data" -> {
                 if (args.length == 2) profiles.oldData(sender);
                 else if (args.length > 3) usage(sender);
-                else player(sender, args[2], player -> profiles.moveOldData(sender, player, args[2]));
+                else player(sender, args[2], false, player -> profiles.moveOldData(sender, player, args[2]));
             }
             case "skyblock-removed" -> profiles.skyblockRemoved(sender, args.length == 3 && args[2].equalsIgnoreCase("confirm"));
             case "ban" -> {
@@ -132,9 +132,9 @@ final class AdminCommand {
         return held.isEmpty() ? null : gui.categories().keyOf(held);
     }
 
-    // A UUID, the name of someone this server knows, or a name in the shared database. Runs {@code then} on the
-    // main thread, or tells the sender why not. Anyone else would need a blocking Mojang request.
-    private void player(CommandSender sender, String name, Consumer<UUID> then) {
+    // A UUID or the name of someone this server knows. For a name only the shared database has, the sender gets the
+    // id to use, and just looking goes on with it. Anyone else would need a blocking Mojang request.
+    private void player(CommandSender sender, String name, boolean looking, Consumer<UUID> then) {
         UUID id = uuid(name);
         if (id != null) {
             then.accept(id);
@@ -143,7 +143,7 @@ final class AdminCommand {
         Player online = Bukkit.getPlayerExact(name);
         OfflinePlayer known = online != null ? online : Bukkit.getOfflinePlayerIfCached(name);
         if (known != null) then.accept(known.getUniqueId());
-        else gui.service().adminFind(sender, name, then);
+        else gui.service().adminFind(sender, name, looking ? then : null);
     }
 
     private static UUID uuid(String text) {

@@ -109,7 +109,7 @@ class GuiManagerTest {
             manager.openSeller(player, "nobody");
             verify(service, times(4)).findSeller(any(), found.capture());
             found.getValue().accept(null);
-            verify(messages).send(player, "general.unknown-player", "player", "nobody");
+            verify(messages).send(player, "general.no-such-seller", "player", "nobody");
         }
     }
 
