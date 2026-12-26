@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 /** {@code /ah admin ...}: looking into a player's listings, taking listings down, banning items and what profiles leave behind. */
@@ -40,11 +41,9 @@ final class AdminCommand {
         AuctionService service = gui.service();
         switch (args.length < 2 ? "" : args[1].toLowerCase(Locale.ROOT)) {
             case "view" -> {
-                UUID seller = args.length >= 3 ? seller(sender, args[2]) : usage(sender);
                 Integer page = args.length > 3 ? page(args[3]) : Integer.valueOf(1);
-                if (seller == null) return;
-                if (page == null) usage(sender);
-                else service.adminView(sender, seller, args[2], page);
+                if (args.length < 3 || page == null) usage(sender);
+                else player(sender, args[2], seller -> service.adminView(sender, seller, args[2], page));
             }
             case "remove" -> {
                 boolean delete = args.length == 5 && args[3].equalsIgnoreCase("delete") && args[4].equalsIgnoreCase("confirm");
@@ -60,23 +59,21 @@ final class AdminCommand {
                 } else if (args[2].equals("*")) {
                     service.adminRemoveAll(sender, null);
                 } else {
-                    UUID seller = seller(sender, args[2]);
-                    if (seller != null) service.adminRemoveAll(sender, seller);
+                    player(sender, args[2], seller -> service.adminRemoveAll(sender, seller));
                 }
             }
             case "unbind" -> {
                 boolean confirmed = args.length > 3 && args[args.length - 1].equalsIgnoreCase("confirm");
                 int words = confirmed ? args.length - 1 : args.length;
-                UUID player = args.length < 3 ? usage(sender) : seller(sender, args[2]);
                 // a profile's name may have spaces
                 String target = words > 3 ? String.join(" ", Arrays.copyOfRange(args, 3, words)) : null;
-                if (player != null) profiles.unbind(sender, player, args[2], target, confirmed);
+                if (args.length < 3) usage(sender);
+                else player(sender, args[2], player -> profiles.unbind(sender, player, args[2], target, confirmed));
             }
             case "old-data" -> {
-                UUID player = args.length == 3 ? seller(sender, args[2]) : null;
                 if (args.length == 2) profiles.oldData(sender);
                 else if (args.length > 3) usage(sender);
-                else if (player != null) profiles.moveOldData(sender, player, args[2]);
+                else player(sender, args[2], player -> profiles.moveOldData(sender, player, args[2]));
             }
             case "skyblock-removed" -> profiles.skyblockRemoved(sender, args.length == 3 && args[2].equalsIgnoreCase("confirm"));
             case "ban" -> {
@@ -119,13 +116,12 @@ final class AdminCommand {
         return options.filter(option -> option.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
     }
 
-    private UUID usage(CommandSender sender) {
+    private void usage(CommandSender sender) {
         for (String line : messages.lines("admin.usage")) {
             // a messages.yml from 2026.52.2 has the unbind line here, about what it did then; usage-profiles has it now
             if (!line.contains("/ah admin unbind")) sender.sendMessage(Text.chat(line));
         }
         messages.sendLines(sender, "admin.usage-profiles");
-        return null;
     }
 
     private String held(CommandSender sender) {
@@ -136,19 +132,18 @@ final class AdminCommand {
         return held.isEmpty() ? null : gui.categories().keyOf(held);
     }
 
-    // a UUID, or the name of someone this server knows; anyone else would need a blocking Mojang request
-    private UUID seller(CommandSender sender, String name) {
+    // A UUID, the name of someone this server knows, or a name in the shared database. Runs {@code then} on the
+    // main thread, or tells the sender why not. Anyone else would need a blocking Mojang request.
+    private void player(CommandSender sender, String name, Consumer<UUID> then) {
         UUID id = uuid(name);
         if (id != null) {
-            return id;
+            then.accept(id);
+            return;
         }
         Player online = Bukkit.getPlayerExact(name);
         OfflinePlayer known = online != null ? online : Bukkit.getOfflinePlayerIfCached(name);
-        if (known == null) {
-            messages.send(sender, "general.unknown-player", "player", name);
-            return null;
-        }
-        return known.getUniqueId();
+        if (known != null) then.accept(known.getUniqueId());
+        else gui.service().adminFind(sender, name, then);
     }
 
     private static UUID uuid(String text) {

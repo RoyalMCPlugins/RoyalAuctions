@@ -917,6 +917,38 @@ public final class AuctionService {
         });
     }
 
+    /** A seller by name, also one who has only been on another server that shares the database; null if there is none. */
+    public void findSeller(String name, Consumer<AuctionDatabase.KnownPlayer> callback) {
+        async(() -> {
+            AuctionDatabase.KnownPlayer found = null;
+            try {
+                found = db.activeSellerNamed(name);
+            } catch (Exception e) {
+                logError("looking up a seller", e);
+            }
+            AuctionDatabase.KnownPlayer seller = found;
+            sync(() -> callback.accept(seller));
+        });
+    }
+
+    /**
+     * For staff: the one player the auction house has under this name. With several (names get changed and
+     * reused) nobody is picked, since a wrong pick could take down someone else's listings.
+     */
+    public void adminFind(org.bukkit.command.CommandSender sender, String name, Consumer<UUID> callback) {
+        async(() -> {
+            try {
+                java.util.Set<UUID> found = db.playersNamed(name);
+                sync(() -> {
+                    if (found.size() == 1) callback.accept(found.iterator().next());
+                    else if (found.isEmpty()) messages.send(sender, "general.unknown-player", "player", name);
+                    else messages.send(sender, "admin.several-players", "player", name,
+                                "ids", String.join(", ", found.stream().limit(ADMIN_PAGE).map(UUID::toString).toList()));
+                });
+            } catch (Exception e) { adminFailure(sender, e); }
+        });
+    }
+
     /** The player's own active listings on the profile they are on. Main thread. */
     public void loadOwnListings(UUID sellerId, Consumer<List<Listing>> callback) {
         if (profiles.wait(sellerId) != null) { callback.accept(List.of()); return; }

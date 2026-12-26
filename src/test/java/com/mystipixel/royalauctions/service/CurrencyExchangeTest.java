@@ -213,6 +213,21 @@ class CurrencyExchangeTest {
         assertEquals(List.of(l.id()), sales().stream().map(AuctionSoldEvent::listingId).toList());
     }
 
+    @Test void staffCommandsNeverPickBetweenTwoPlayersOfOneName() throws Exception {
+        var console = mock(org.bukkit.command.ConsoleCommandSender.class);
+        List<UUID> found = new ArrayList<>();
+        Listing l = seed(ListingType.BIN, "tokens", 15);
+        service.adminFind(console, l.sellerName().toUpperCase(java.util.Locale.ROOT), found::add);
+        assertEquals(List.of(l.sellerId()), found);
+        sql("INSERT INTO ra_bids(listing_id,bidder_id,bidder_name,amount,created_at) VALUES ('" + l.id() + "','"
+                + UUID.randomUUID() + "','" + l.sellerName() + "',5,1)");
+        service.adminFind(console, l.sellerName(), found::add);
+        service.adminFind(console, "nobody", found::add);
+        assertEquals(1, found.size());
+        verify(messages).send(eq(console), eq("admin.several-players"), eq("player"), eq(l.sellerName()), eq("ids"), contains(l.sellerId().toString()));
+        verify(messages).send(console, "general.unknown-player", "player", "nobody");
+    }
+
     @Test void slowCurrencyHoldsTheExchangeUntilItAnswers() throws Exception {
         var answer = new CompletableFuture<Boolean>(); tokens.answers.add(answer);
         Listing l = seed(ListingType.BIN, "tokens", 15);

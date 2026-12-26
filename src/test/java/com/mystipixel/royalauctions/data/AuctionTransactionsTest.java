@@ -55,6 +55,16 @@ class AuctionTransactionsTest {
         try (var c = connection()) { AuctionDatabase.insertListing(c, l, ListingStatus.ACTIVE); }
         return l;
     }
+    @Test void playersAreFoundByTheNameTheDatabaseHas() throws Exception {
+        Listing l = seed(ListingType.AUCTION);
+        sql("INSERT INTO ra_bids(listing_id,bidder_id,bidder_name,amount,created_at) VALUES (?,?,?,?,?)", l.id(), alice, "Alice", 5, 1);
+        tx.reserveCapture(bob, "Bob", bytes, worker);
+        assertEquals(new AuctionDatabase.KnownPlayer(seller, "Seller"), db.activeSellerNamed("SELLER"));
+        assertNull(db.activeSellerNamed("Alice"));
+        assertEquals(java.util.Set.of(seller), db.playersNamed("seller"));
+        assertEquals(java.util.Set.of(alice), db.playersNamed("alice"));
+        assertEquals(java.util.Set.of(bob), db.playersNamed("bob"));
+    }
     AuctionTransactions.Operation payout() throws SQLException {
         return tx.pending(50).stream().filter(o -> o.kind() == AuctionTransactions.Kind.PAYOUT).findFirst().orElseThrow();
     }

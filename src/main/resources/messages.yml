@@ -11,7 +11,7 @@ general:
   # An amount with more decimals than its currency has (currencies have their own scale).
   whole-number: "{prefix}&cThis currency only takes whole amounts."
   too-many-decimals: "{prefix}&cUse at most &f{digits}&c decimal place(s) in this currency."
-  # /ah <player> with a name this server has never seen.
+  # /ah <player> with a name neither this server nor the auction database knows.
   unknown-player: "&cNo player named &f{player}&c has played here."
 
 # /ah help. A line that is exactly {search-help} is replaced by search.help below.
@@ -238,6 +238,8 @@ admin:
   view-entry: "&7- &f{item} &a{price} &7{type}, {bids} bid(s), ends {ends} &8{id}"
   removed: "{prefix}&aTook down &f{item} &aof &f{player}&a. The item is in their collection."
   deleted: "{prefix}&aTook down &f{item} &aof &f{player} &aand deleted the item. Its data is in the server log."
+  # A name this server doesn't know that several players in the database have used.
+  several-players: "{prefix}&eSeveral players have used the name &f{player}&e. Use the id instead: &f{ids}"
   delete-confirm: "{prefix}&eThis deletes the item. Repeat the command with &fdelete confirm&e."
   remove-all-confirm: "{prefix}&eUsage: &f/ah admin remove-all <player|*> confirm&e. Items are returned and bids refunded."
   removed-all: "{prefix}&aTook down {count} listing(s). {skipped} were sold or busy meanwhile."
