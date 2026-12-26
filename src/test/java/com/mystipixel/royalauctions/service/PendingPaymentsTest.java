@@ -37,7 +37,7 @@ class PendingPaymentsTest {
         UUID recipient = UUID.randomUUID(); var player = mock(OfflinePlayer.class);
         when(vault.deposit(player, 1)).thenReturn(true);
         doThrow(new IllegalStateException("audit unavailable")).when(guard)
-                .report(any(), any(), anyString(), anyDouble(), anyBoolean(), any(), any(), any());
+                .report(any(), any(), anyString(), anyDouble(), anyBoolean(), any(), any(), any(), any(), any());
         try (var bukkit = mockStatic(Bukkit.class)) {
             bukkit.when(() -> Bukkit.getOfflinePlayer(recipient)).thenReturn(player);
             UUID id = UUID.randomUUID();

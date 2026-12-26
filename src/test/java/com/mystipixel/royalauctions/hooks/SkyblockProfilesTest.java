@@ -326,6 +326,21 @@ class SkyblockProfilesTest {
     }
 
     @Test
+    void profilesAreOnlyHandedBackAfterTheRemovalWasConfirmed() throws Exception {
+        UUID apple = UUID.randomUUID();
+        item(ann, apple); // stored by another server on this database
+        start(Skyblock.State.ABSENT);
+        skyblock.serverStarted();
+        settle();
+        assertTrue(profiles.scope().isPerPlayer());
+        assertEquals(Outcome.NOT_NOW, get(profiles.scope().handBack(ann, apple)));
+        assertEquals(1, items(ann, apple));
+        assertTrue(profiles.scope().confirmRemoval("staff"));
+        assertEquals(Outcome.MOVED, get(profiles.scope().handBack(ann, apple)));
+        assertEquals(1, items(ann, null));
+    }
+
+    @Test
     void aStartWithoutRoyalSkyblockKeepsEverythingClosedUntilStaffAct() throws Exception {
         start(Skyblock.State.RUNNING);
         UUID apple = skyblock.create(ann, "normal");
@@ -340,6 +355,7 @@ class SkyblockProfilesTest {
         assertTrue(profiles.blocked(ann, Action.COLLECT));
         assertFalse(profiles.payable(ann, null));
         assertFalse(profiles.payable(ann, apple));
+        assertEquals(Outcome.NOT_NOW, get(profiles.scope().handBack(ann, apple)));
         assertTrue(profiles.scope().confirmRemoval("staff"));
         start(Skyblock.State.ABSENT);
         skyblock.serverStarted();

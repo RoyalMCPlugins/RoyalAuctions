@@ -361,7 +361,7 @@ public final class AuctionService {
                         else messages.send(bidder, "bid.raised", itemName, "amount", format(currency, amount), "paid", format(currency, charge));
                         if (reserved.operation().expiry() > l.expiresAt())
                             messages.send(bidder, "bid.extended", "seconds", String.valueOf(Math.max(1, (reserved.operation().expiry() - System.currentTimeMillis()) / 1000)));
-                        if (money(currency)) econGuard.report(player, name, "bid", charge, false, l.sellerId(), l.sellerName(), l.displayName());
+                        if (money(currency)) econGuard.report(player, name, "bid", charge, false, l.sellerId(), l.sellerName(), l.displayName(), profile, l.sellerProfile());
                         // a refund that waits for another profile is announced before it is paid
                         if (l.hasBids() && reserved.operation().raise() == null) eventReady.accept(l.topBidderId());
                         Player seller = Bukkit.getPlayer(l.sellerId());
@@ -392,7 +392,7 @@ public final class AuctionService {
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         Listing l = reserved.listing();
                         sold(l, player, name, profile, reserved.operation().amount());
-                        if (money(currency)) econGuard.report(player, name, "buy", l.price(), false, l.sellerId(), l.sellerName(), l.displayName());
+                        if (money(currency)) econGuard.report(player, name, "buy", l.price(), false, l.sellerId(), l.sellerName(), l.displayName(), profile, l.sellerProfile());
                         // after a relog, or without room, the purchase simply stays in the collection
                         if (config.instantDeliver() && Players.isCurrent(buyer) && fits(buyer, l)) {
                             // the claim tells the buyer what they received; "saved in /ah collect" would contradict it
@@ -440,17 +440,18 @@ public final class AuctionService {
         if (money(l.currency())) {
             ItemStack item = null;
             try { item = l.item(); } catch (Throwable unreadable) { /* reported without its worth */ }
-            econGuard.purchased(buyer, buyerName, l.sellerId(), l.sellerName(), price, item, l.displayName());
+            econGuard.purchased(buyer, buyerName, l.sellerId(), l.sellerName(), price, item, l.displayName(), profile, l.sellerProfile());
             // the tax took the whole price, so no payout follows to report the sale and the tax
-            if (tax > 0 && tax >= price) reportIncome(l.sellerId(), l.sellerName(), l.isAuction(), price, tax, buyer, buyerName, l.displayName(), item);
+            if (tax > 0 && tax >= price) reportIncome(l.sellerId(), l.sellerName(), l.isAuction(), price, tax, buyer, buyerName, l.displayName(), item,
+                    l.sellerProfile(), profile);
         }
     }
     // The whole price as income from the buyer and the tax as its own payment to the server; a net amount
     // would leave the tax looking like money still on its way between the two players.
     private void reportIncome(UUID seller, String name, boolean auction, double price, double tax,
-                              UUID buyer, String buyerName, String itemName, ItemStack item) {
-        econGuard.saleIncome(seller, name, auction ? "auction-sale" : "sale", price, buyer, buyerName, itemName, item);
-        if (tax > 0) econGuard.report(seller, name, "sale-tax", tax, false, null, null, itemName);
+                              UUID buyer, String buyerName, String itemName, ItemStack item, UUID profile, UUID buyerProfile) {
+        econGuard.saleIncome(seller, name, auction ? "auction-sale" : "sale", price, buyer, buyerName, itemName, item, profile, buyerProfile);
+        if (tax > 0) econGuard.report(seller, name, "sale-tax", tax, false, null, null, itemName, profile, null);
     }
     private static UUID settlementId(UUID listing) {
         return UUID.nameUUIDFromBytes(("settlement/" + listing).getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -602,7 +603,7 @@ public final class AuctionService {
                         if (tax != null) messages.send(seller, "sell.tax-notice", "tax", taxText(tax, currency));
                         // the fee leaves the seller's account, so EconGuard's ledger hears of it
                         if (money(currency) && fee > 0) econGuard.report(seller.getUniqueId(), seller.getName(), "listing-fee",
-                                fee, false, null, null, listing.displayName());
+                                fee, false, null, null, listing.displayName(), profile, null);
                         listing.status(ListingStatus.ACTIVE);
                         announce(new AuctionListedEvent(listing));
                     }
@@ -1074,14 +1075,14 @@ public final class AuctionService {
                 UUID counterparty = refund ? null : context.buyer();
                 String counterpartyName = counterparty == null ? null : Bukkit.getOfflinePlayer(counterparty).getName();
                 if (refund) {
-                    econGuard.report(o.player(), o.playerName(), "bid-refund", o.amount(), true, null, null, context.itemName());
+                    econGuard.report(o.player(), o.playerName(), "bid-refund", o.amount(), true, null, null, context.itemName(), o.profile(), null);
                 } else {
                     ItemStack sold = null;
                     try {
                         if (context.itemData() != null) sold = ItemSerialization.deserialize(ItemSerialization.fromBase64(context.itemData()));
                     } catch (Throwable unreadable) { /* reported without its worth */ }
                     reportIncome(o.player(), o.playerName(), context.auction(), Amounts.sum(o.amount(), context.tax()), context.tax(),
-                            counterparty, counterpartyName, context.itemName(), sold);
+                            counterparty, counterpartyName, context.itemName(), sold, o.profile(), context.buyerProfile());
                 }
             }
             then.accept(outcome);

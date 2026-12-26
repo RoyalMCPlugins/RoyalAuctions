@@ -71,7 +71,7 @@ public interface AuctionListing {
 
     /**
      * The profile that leads, which gets the item or its bid back; null without profiles or bids, and all zeros once
-     * that profile was deleted.
+     * that profile was deleted. For a sale use {@link AuctionSoldEvent#buyerProfile()}.
      */
     default UUID bidderProfile() {
         return null;
