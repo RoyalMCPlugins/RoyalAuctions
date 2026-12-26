@@ -172,6 +172,16 @@ class OfflineEventNotifierTest {
         verify(messages).send(player, "away.expired-elsewhere", "count", "2", "profile", "Berry");
     }
 
+    @Test void aSaleThatWaitsForItsProfileSaysSo() throws Exception {
+        onProfile(); event(OfflineEvent.SOLD_WAITING, "Here", 5, apple); event(OfflineEvent.SOLD_WAITING, "There", 5, berry);
+        join();
+        verify(messages).send(eq(player), eq("away.sold"), eq("item"), eq("Here"), eq("amount"), any());
+        verify(messages).send(eq(player), eq("away.sold-elsewhere"), eq("item"), eq("There (Berry)"), eq("amount"), any());
+        when(config.manualEarnings()).thenReturn(true);
+        event(OfflineEvent.SOLD_WAITING, "There", 5, berry); join();
+        verify(messages).send(eq(player), eq("away.sold-waiting"), eq("item"), eq("There (Berry)"), eq("amount"), any());
+    }
+
     @Test void whatWaitsIsMentionedOnceTheProfileIsLoaded() throws Exception {
         onProfile(); itemInCollection();
         try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {

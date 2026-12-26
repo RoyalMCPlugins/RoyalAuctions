@@ -239,8 +239,11 @@ public final class OfflineEventNotifier implements Listener {
             switch (event.type()) {
                 case OfflineEvent.SOLD -> messages.send(player, "away.sold", "item", item, "amount", amount);
                 case OfflineEvent.SOLD_WAITING -> {
-                    messages.send(player, "away.sold-waiting", "item", item, "amount", amount);
-                    pointedAtCollect |= !elsewhere;
+                    boolean byHand = config.manualEarnings();
+                    // else paid within moments to a player who is on the profile that sold
+                    messages.send(player, byHand ? "away.sold-waiting" : elsewhere ? "away.sold-elsewhere" : "away.sold",
+                            "item", item, "amount", amount);
+                    pointedAtCollect |= byHand && !elsewhere;
                 }
                 case OfflineEvent.OUTBID -> messages.send(player, "away.outbid", "item", item, "amount", amount);
                 // paid within moments to a player who is on the profile that bid

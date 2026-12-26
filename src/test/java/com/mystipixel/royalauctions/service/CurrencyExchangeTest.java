@@ -580,6 +580,15 @@ class CurrencyExchangeTest {
                     any(), any(), any(), eq(b), eq(a));
         }
     }
+    @Test void theSellerHearsOfASaleWhileOnAnotherProfile() throws Exception {
+        onProfile(); var l = seed(ListingType.BIN, "tokens", 100);
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
+            s.executeUpdate("UPDATE ra_listings SET seller_profile='" + OnProfile.berry + "'");
+        }
+        List<UUID> told = new ArrayList<>(); service.eventNotifier(told::add);
+        service.purchase(buyer, db.getListing(l.id()).orElseThrow(), () -> {});
+        assertEquals(List.of(sellerId), told); assertTrue(tokens.calls.stream().noneMatch(c -> c.startsWith("deposit")));
+    }
     @Test void econGuardHearsWhichProfileWasRefunded() throws Exception {
         var profiles = onProfile(); var l = seed(ListingType.AUCTION, "money", 100);
         service.placeBid(buyer, l, 100, () -> {});

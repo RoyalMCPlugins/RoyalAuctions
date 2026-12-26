@@ -435,8 +435,8 @@ public final class AuctionService {
     private void announceSale(Listing l, UUID buyer, String buyerName, UUID profile, double price, double tax) {
         Bukkit.getPluginManager().callEvent(new AuctionSoldEvent(l.id(), l.sellerId(), l.sellerName(), buyer, buyerName,
                 price, l.currency(), l.displayName(), l.isAuction(), tax, l, profile));
-        // with manual collection no payout runs at once, so the settlement queued the seller's notice
-        if (config.manualEarnings()) eventReady.accept(l.sellerId());
+        // with manual collection or a profile no payout may run for long, so the settlement queued the seller's notice
+        if (config.manualEarnings() || l.sellerProfile() != null) eventReady.accept(l.sellerId());
         if (money(l.currency())) {
             ItemStack item = null;
             try { item = l.item(); } catch (Throwable unreadable) { /* reported without its worth */ }

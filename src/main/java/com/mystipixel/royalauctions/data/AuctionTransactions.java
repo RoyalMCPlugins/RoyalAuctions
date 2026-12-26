@@ -380,7 +380,7 @@ public final class AuctionTransactions {
             }
             case CLAIM -> update(c, "DELETE FROM ra_collection WHERE id=? AND owner_id=?", o.collection, o.player);
             case PAYOUT -> {
-                // already announced: a held sale as SOLD_WAITING when it settled, a profile's refund as OUTBID_WAITING
+                // already announced: a held or a profile's sale as SOLD_WAITING when it settled, a profile's refund as OUTBID_WAITING
                 if (o.expiry != ANNOUNCED) {
                     Listing l = listing(c, o.listing);
                     event(c, o.player, o.profile, o.note, l.displayName(), o.amount, o.currency);
@@ -417,7 +417,8 @@ public final class AuctionTransactions {
         update(c, "UPDATE ra_listings SET status='SOLD',buyer_id=?,bidder_profile=?,sold_at=?,tax_paid=? WHERE id=?",
                 buyer, profile, System.currentTimeMillis(), tax, l.id());
         addItem(c, key("settlement/" + l.id()), buyer, profile, l.itemData(), CollectionItem.Reason.PURCHASE, System.currentTimeMillis());
-        boolean held = announceHeldSales.getAsBoolean();
+        // with a profile the money may wait long for the player to be on it, like a refund
+        boolean held = announceHeldSales.getAsBoolean() || l.sellerProfile() != null;
         // the seller is paid the price less the tax; the tax leaves the economy
         double earned = Math.max(0, Amounts.sum(price, -tax));
         payout(c, key("sale/" + l.id()), l, l.sellerId(), l.sellerName(), l.sellerProfile(), earned, OfflineEvent.SOLD, held ? ANNOUNCED : 0);
@@ -616,9 +617,10 @@ public final class AuctionTransactions {
         if (from.equals(to)) update(c, "UPDATE ra_events SET profile_id=? WHERE player_id=? AND " + on("profile_id"), target, from, profile, profile);
         else update(c, "DELETE FROM ra_events WHERE player_id=? AND " + on("profile_id"), from, profile, profile);
     }
-    private static void moveOperations(Connection c, UUID from, UUID profile, UUID to, UUID target, String name) throws SQLException {
-        // a new owner wasn't told of a waiting refund yet
-        String told = from.equals(to) ? "" : "expiry=CASE WHEN kind='PAYOUT' AND note='OUTBID' THEN 0 ELSE expiry END,";
+    private void moveOperations(Connection c, UUID from, UUID profile, UUID to, UUID target, String name) throws SQLException {
+        // a new owner wasn't told of a waiting refund or sale yet; sales to be collected by hand never are
+        String untold = announceHeldSales.getAsBoolean() ? "note='OUTBID'" : "note IN ('OUTBID','SOLD')";
+        String told = from.equals(to) ? "" : "expiry=CASE WHEN kind='PAYOUT' AND " + untold + " THEN 0 ELSE expiry END,";
         update(c, "UPDATE ra_operations SET " + told + "player_id=?,player_name=COALESCE(?,player_name),profile_id=? WHERE player_id=? AND "
                 + on("profile_id") + " AND " + OPEN, to, name, target, from, profile, profile);
     }

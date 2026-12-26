@@ -2,6 +2,7 @@ package com.mystipixel.royalauctions.command;
 
 import com.mystipixel.royalauctions.gui.GuiManager;
 import com.mystipixel.royalauctions.message.MessageManager;
+import com.mystipixel.royalauctions.util.Text;
 import com.mystipixel.royalauctions.service.AuctionService;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
@@ -119,7 +120,11 @@ final class AdminCommand {
     }
 
     private UUID usage(CommandSender sender) {
-        messages.sendLines(sender, "admin.usage");
+        for (String line : messages.lines("admin.usage")) {
+            // a messages.yml from 2026.52.2 has the unbind line here, about what it did then; usage-profiles has it now
+            if (!line.contains("/ah admin unbind")) sender.sendMessage(Text.chat(line));
+        }
+        messages.sendLines(sender, "admin.usage-profiles");
         return null;
     }
 
