@@ -9,6 +9,7 @@ import com.mystipixel.royalauctions.config.PluginConfig;
 import com.mystipixel.royalauctions.currency.Amounts;
 import com.mystipixel.royalauctions.currency.Currencies;
 import com.mystipixel.royalauctions.data.ItemPrices;
+import com.mystipixel.royalauctions.data.AuctionTransactions;
 import com.mystipixel.royalauctions.data.Listing;
 import com.mystipixel.royalauctions.data.ListingStatus;
 import com.mystipixel.royalauctions.data.ListingType;
@@ -105,7 +106,7 @@ public final class GuiManager {
     }
 
     public void openSeller(Player player, UUID sellerId, String sellerName) {
-        if (drawnElsewhere(other -> other.seller(player, sellerId, sellerName))) return;
+        if (!service.ready(player) || drawnElsewhere(other -> other.seller(player, sellerId, sellerName))) return;
         int ticket = ticket(player);
         service.loadSellerListings(sellerId, listings -> {
             if (!current(player, ticket)) return;
@@ -121,7 +122,7 @@ public final class GuiManager {
     }
 
     public void openBrowse(Player player, String category, String search, SortOrder sort, int page) {
-        if (drawnElsewhere(other -> other.browse(player, category, search))) return;
+        if (!service.ready(player) || drawnElsewhere(other -> other.browse(player, category, search))) return;
         // Open first, then fill: the page arrives async and the menu checks it is still open first.
         ticket(player);
         BrowseGui gui = new BrowseGui(this, player, category, search, sort);
@@ -173,6 +174,12 @@ public final class GuiManager {
     }
 
     /** Whether what belongs to {@code profile} goes to another profile than the one the player is on. */
+    /** Whether another profile of the player's leads, which would be refunded; a deleted one isn't. */
+    boolean otherProfileLeads(Player player, Listing listing) {
+        return player.getUniqueId().equals(listing.topBidderId()) && !AuctionTransactions.GONE.equals(listing.bidderProfile())
+                && onOtherProfile(player, listing.bidderProfile());
+    }
+
     public boolean onOtherProfile(Player player, UUID profile) {
         return !service.isOn(player.getUniqueId(), profile);
     }

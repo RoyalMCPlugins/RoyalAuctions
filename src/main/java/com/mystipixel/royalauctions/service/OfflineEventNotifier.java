@@ -85,6 +85,7 @@ public final class OfflineEventNotifier implements Listener {
 
     /** The player's profile is loaded, on join or after a change: reminds them of what waits on it. Main thread. */
     public void entered(UUID id, boolean join) {
+        if (workers.closing()) return;
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             remind.add(id);
             start(id);
@@ -214,9 +215,9 @@ public final class OfflineEventNotifier implements Listener {
         for (OfflineEvent event : events) {
             if (OfflineEvent.EXPIRED.equals(event.type())) {
                 UUID profile = event.profile();
-                // names is empty when they couldn't be read; else a profile without one is gone, and the items with it
+                // names is empty when they couldn't be read
                 if (profile == null || profile.equals(here) || names.isEmpty()) expired.merge(HERE, (long) event.amount(), Long::sum);
-                else if (names.containsKey(profile)) expired.merge(profile, (long) event.amount(), Long::sum);
+                else expired.merge(profile, (long) event.amount(), Long::sum);
             }
         }
 
@@ -262,7 +263,7 @@ public final class OfflineEventNotifier implements Listener {
         }
         expired.forEach((profile, count) -> {
             if (profile.equals(HERE)) messages.send(player, "away.expired", "count", String.valueOf(count));
-            else messages.send(player, "away.expired-elsewhere", "count", String.valueOf(count), "profile", names.get(profile));
+            else messages.send(player, "away.expired-elsewhere", "count", String.valueOf(count), "profile", names.getOrDefault(profile, "?"));
         });
         if (hidden > 0) {
             messages.send(player, "away.more", "count", String.valueOf(hidden));

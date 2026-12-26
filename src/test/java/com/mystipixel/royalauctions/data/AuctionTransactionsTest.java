@@ -1214,4 +1214,14 @@ class AuctionTransactionsTest {
         tx.acknowledge(paying.id(), false); tx.finish(paying.id());
         assertTrue(tx.pending(50).isEmpty());
     }
+
+    @Test void noticesFollowTheProfileTheyAreAbout() throws Exception {
+        for (UUID profile : List.of(apple, berry)) { var l = listOn(profile, ListingType.BIN); expireNow(l); assertTrue(tx.expire(l.id())); }
+        delete(seller, berry);
+        assertEquals(List.of(apple), db.peekEvents(seller).values().stream().map(OfflineEvent::profile).toList());
+        tx.moveProfile(seller, apple, berry);
+        assertEquals(List.of(berry), db.peekEvents(seller).values().stream().map(OfflineEvent::profile).toList());
+        move(seller, berry, bob, berry, "Bob");
+        assertTrue(db.peekEvents(seller).isEmpty()); assertTrue(db.peekEvents(bob).isEmpty());
+    }
 }

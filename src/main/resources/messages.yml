@@ -98,7 +98,7 @@ collection:
   # Placeholders: {profile}, {items} (number of items), {earnings} (money).
   other-profile: "{prefix}&7On your profile &f{profile}&7: &f{items} &7item(s) and &f{earnings}&7. Switch to it to collect them."
   # The same for things from before the server had RoyalSkyblock that were not given to a profile yet.
-  no-profile: "{prefix}&7From before there were profiles: &f{items} &7item(s) and &f{earnings}&7. Ask staff to move them to one of yours."
+  no-profile: "{prefix}&7From before there were profiles: &f{items} &7item(s) and &f{earnings}&7. They go to a profile of your own that is not Ironman; ask staff if you have one."
   # Things from before RoyalSkyblock only go to a profile the player owns that is not Ironman.
   old-waits: "{prefix}&eAuction items or money of yours from before there were profiles are kept for you. They go to the first profile of your own that is not Ironman."
 
@@ -246,7 +246,7 @@ admin:
   banned-in-config: "{prefix}&e{item} is banned in config.yml (listings.banned-items); remove it there."
   bans: "{prefix}&eBanned items: &f{items}"
   unbind-usage: "{prefix}&eUsage: &f/ah admin unbind <player> <profile> confirm&e. It moves what they have on profiles that are not theirs any more."
-  unbind-confirm: "{prefix}&eAuctions, items and money of &f{player} &eon profiles that are not theirs any more go to &f{profile}&e. Repeat the command with &fconfirm&e."
+  unbind-confirm: "{prefix}&eAuctions, items and money of &f{player} &eon profiles that are not theirs any more go to &f{profile}&e. If they just left a coop, its members may still claim what they left there, and would get nothing: wait for that first. Repeat the command with &fconfirm&e."
   unbind-no-profile: "{prefix}&c{player} has no profile &f{profile}&c. Theirs are: &f{profiles}"
   unbind-ironman: "{prefix}&c{profile} is an Ironman profile, so nothing can be moved there."
   unbind-nothing: "{prefix}&7{player} has nothing on profiles that are not theirs any more."

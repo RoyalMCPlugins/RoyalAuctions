@@ -250,10 +250,6 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(textInput, this);
         this.guiManager = new GuiManager(this, service, config, categories, tiers, messages, vault, currencies, menus, textInput);
         loadSearchTerms();
-        // For plugins drawing their own menus (AuctionMenus); Bukkit unregisters it on disable.
-        getServer().getServicesManager().register(com.mystipixel.royalauctions.api.AuctionHouse.class,
-                new com.mystipixel.royalauctions.gui.AuctionHouseApi(guiManager), this, ServicePriority.Normal);
-
         getServer().getPluginManager().registerEvents(new AuctionGuiListener(guiManager), this);
         this.notifier = new OfflineEventNotifier(this, database, messages, currencies, config, workers, profiles);
         service.eventNotifier(notifier::notifyOnline);
@@ -265,6 +261,9 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
+        // For plugins drawing their own menus (AuctionMenus); Bukkit unregisters it on disable.
+        getServer().getServicesManager().register(com.mystipixel.royalauctions.api.AuctionHouse.class,
+                new com.mystipixel.royalauctions.gui.AuctionHouseApi(guiManager), this, ServicePriority.Normal);
         getServer().getPluginManager().registerEvents(profiles, this);
         getServer().getPluginManager().registerEvents(notifier, this);
         // Bukkit cancels this main-thread task on disable. No async Vault calls.

@@ -310,22 +310,16 @@ public final class AuctionTransactions {
 
     /** Must commit before the external call starts. Failed CAS means the caller MUST NOT call it. */
     public boolean begin(UUID id, String worker) throws SQLException {
-        try (Connection c = source.getConnection()) {
-            return update(c, "UPDATE ra_operations SET state='APPLYING',worker=?,updated_at=? "
-                    + "WHERE id=? AND (state='PREPARED' OR state='READY')", worker, System.currentTimeMillis(), id) == 1;
-        }
+        return transaction(c -> update(c, "UPDATE ra_operations SET state='APPLYING',worker=?,updated_at=? "
+                + "WHERE id=? AND (state='PREPARED' OR state='READY')", worker, System.currentTimeMillis(), id) == 1);
     }
     /** A known failure has not moved value. Exceptions/unknown outcomes must remain APPLYING. */
     public void acknowledge(UUID id, boolean success) throws SQLException {
-        try (Connection c = source.getConnection()) {
-            update(c, "UPDATE ra_operations SET state=?,updated_at=? WHERE id=? AND state='APPLYING'",
-                    success ? State.APPLIED : State.FAILED, System.currentTimeMillis(), id);
-        }
+        transaction(c -> update(c, "UPDATE ra_operations SET state=?,updated_at=? WHERE id=? AND state='APPLYING'",
+                success ? State.APPLIED : State.FAILED, System.currentTimeMillis(), id));
     }
     public void abandon(UUID id) throws SQLException {
-        try (Connection c = source.getConnection()) {
-            update(c, "UPDATE ra_operations SET state='FAILED',updated_at=? WHERE id=? AND state='PREPARED'", System.currentTimeMillis(), id);
-        }
+        transaction(c -> update(c, "UPDATE ra_operations SET state='FAILED',updated_at=? WHERE id=? AND state='PREPARED'", System.currentTimeMillis(), id));
         finish(id);
     }
 
@@ -515,10 +509,8 @@ public final class AuctionTransactions {
     public void defer(UUID id) throws SQLException {
         long now = System.currentTimeMillis();
         // READY rows already wait a minute after updated_at; APPLIED and FAILED ones wait until it.
-        try (Connection c = source.getConnection()) {
-            update(c, "UPDATE ra_operations SET updated_at=CASE WHEN state='READY' THEN ? ELSE ? END "
-                    + "WHERE id=? AND state IN ('READY','APPLIED','FAILED')", now, now + RETRY_DELAY_MILLIS, id);
-        }
+        transaction(c -> update(c, "UPDATE ra_operations SET updated_at=CASE WHEN state='READY' THEN ? ELSE ? END "
+                + "WHERE id=? AND state IN ('READY','APPLIED','FAILED')", now, now + RETRY_DELAY_MILLIS, id));
     }
     private static final long RETRY_DELAY_MILLIS = 60_000;
     public int heldCount() throws SQLException {
@@ -619,6 +611,9 @@ public final class AuctionTransactions {
         // again, for a payment made between the two by someone else's bid or purchase; none can follow now
         moveOperations(c, from, profile, to, target, name);
         update(c, "UPDATE ra_collection SET owner_id=?,profile_id=? WHERE owner_id=? AND " + on("profile_id"), to, target, from, profile, profile);
+        // a new owner is not told what happened to the former one
+        if (from.equals(to)) update(c, "UPDATE ra_events SET profile_id=? WHERE player_id=? AND " + on("profile_id"), target, from, profile, profile);
+        else update(c, "DELETE FROM ra_events WHERE player_id=? AND " + on("profile_id"), from, profile, profile);
     }
     private static void moveOperations(Connection c, UUID from, UUID profile, UUID to, UUID target, String name) throws SQLException {
         // a new owner wasn't told of a waiting refund yet
@@ -638,7 +633,7 @@ public final class AuctionTransactions {
      *     one of the auctions is still going through
      */
     Deleted delete(Connection c, UUID player, UUID profile) throws SQLException {
-        update(c, "UPDATE ra_operations SET profile_id=? WHERE player_id=? AND profile_id=? AND state IN ('PREPARED','APPLYING','APPLIED','FAILED')", GONE, player, profile);
+        giveUpOperations(c, player, profile);
         List<Listing> running = new ArrayList<>();
         try (PreparedStatement ps = statement(c, "SELECT * FROM ra_listings WHERE seller_id=? AND seller_profile=? AND status='ACTIVE'"
                 + runner.dialect().forUpdate(), player, profile); ResultSet rs = ps.executeQuery()) {
@@ -659,8 +654,14 @@ public final class AuctionTransactions {
         int leading = update(c, "UPDATE ra_listings SET bidder_profile=? WHERE status='ACTIVE' AND top_bidder_id=? AND bidder_profile=?", GONE, player, profile);
         // after the listings, for the same reason as in move()
         int payments = update(c, "DELETE FROM ra_operations WHERE player_id=? AND profile_id=? AND state='READY'", player, profile);
+        // again, for a payment that began between the two
+        giveUpOperations(c, player, profile);
         int items = update(c, "DELETE FROM ra_collection WHERE owner_id=? AND profile_id=?", player, profile);
+        update(c, "DELETE FROM ra_events WHERE player_id=? AND profile_id=?", player, profile);
         return new Deleted(running.size(), items, payments, leading);
+    }
+    private static void giveUpOperations(Connection c, UUID player, UUID profile) throws SQLException {
+        update(c, "UPDATE ra_operations SET profile_id=? WHERE player_id=? AND profile_id=? AND state IN ('PREPARED','APPLYING','APPLIED','FAILED')", GONE, player, profile);
     }
 
     private static final List<String[]> OWNED = List.of(

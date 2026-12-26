@@ -453,6 +453,9 @@ Adding RoyalSkyblock to a server that already had auctions:
 - RoyalSkyblock 2026.52.2 or newer is needed. With an older one the auction house stays closed and the console says why.
 - What a player has from before moves once, by itself, to their oldest own profile that is not Ironman. Until they have
   one, it stays stored. `/ah admin old-data` lists who still has something from before.
+- On MySQL this starts five minutes after the update, and those players wait that long for the auction house. If a server
+  without RoyalSkyblock used the same database in the last 30 days, or this one ran without it for a while, nothing
+  moves by itself: use `/ah admin old-data <player>`.
 - On a network, install RoyalSkyblock and RoyalAuctions on the same servers. One without RoyalSkyblock only shows what
   belongs to no profile, and one without RoyalAuctions misses a coop member being paid out there.
 
@@ -699,7 +702,7 @@ All need `royalauctions.admin` and work from the console.
 | `/ah admin remove <id> delete confirm` | The same, but the item is deleted. Its data is written to the server log |
 | `/ah admin remove-all <player\|*> confirm` | Takes down every listing of a player, or of everyone, returning the items |
 | `/ah admin ban [item]` / `unban <item>` / `bans` | Items nobody may list, on top of `listings.banned-items`. Shared by servers on one database |
-| `/ah admin unbind <player> <profile> confirm` | With [RoyalSkyblock profiles](#royalskyblock-profiles-and-ironman): moves what a player still has on profiles that are not theirs any more to the named one |
+| `/ah admin unbind <player> <profile> confirm` | With [RoyalSkyblock profiles](#royalskyblock-profiles-and-ironman): moves what a player still has on profiles that are not theirs any more to the named one. Not for someone who just left a coop, whose members may still claim it |
 | `/ah admin old-data [player]` | Lists players with things from before RoyalSkyblock, or moves one player's to their profile |
 | `/ah admin skyblock-removed confirm` | RoyalSkyblock was removed for good: the auction house is per player again from the next start |
 | `/ah admin unbind <player> confirm` | After that: gives a player what they had on each of their profiles |
