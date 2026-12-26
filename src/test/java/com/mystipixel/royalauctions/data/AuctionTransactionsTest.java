@@ -1215,6 +1215,27 @@ class AuctionTransactionsTest {
         assertTrue(tx.pending(50).isEmpty());
     }
 
+    @Test void aSaleOnAProfileIsToldOnceBeforeItIsPaid() throws Exception {
+        var l = listOn(apple, ListingType.BIN); complete(tx.reserveBuy(l.id(), alice, "Alice", berry, 100, worker).operation(), true);
+        assertEquals(List.of(OfflineEvent.SOLD_WAITING), db.peekEvents(seller).values().stream().map(OfflineEvent::type).toList());
+        assertEquals(apple, db.peekEvents(seller).values().iterator().next().profile());
+        complete(payout(), true); assertEquals(1, db.peekEvents(seller).size());
+        // without a profile the payment tells
+        var other = listOn(null, ListingType.BIN); complete(tx.reserveBuy(other.id(), alice, "Alice", 100, worker).operation(), true);
+        assertEquals(1, db.peekEvents(seller).size());
+        complete(payout(), true);
+        assertEquals(List.of(OfflineEvent.SOLD_WAITING, OfflineEvent.SOLD), db.peekEvents(seller).values().stream().map(OfflineEvent::type).toList());
+    }
+
+    @Test void whoTakesOverASaleIsToldWhenItIsPaid() throws Exception {
+        for (boolean byHand : new boolean[] {false, true}) {
+            tx.announceHeldSales(() -> byHand);
+            var l = listOn(apple, ListingType.BIN); complete(tx.reserveBuy(l.id(), alice, "Alice", berry, 100, worker).operation(), true);
+            move(seller, apple, bob, apple, "Bob"); complete(payout(), true);
+            assertEquals(List.of(OfflineEvent.SOLD), db.peekEvents(bob).values().stream().map(OfflineEvent::type).toList());
+        }
+    }
+
     @Test void noticesFollowTheProfileTheyAreAbout() throws Exception {
         for (UUID profile : List.of(apple, berry)) { var l = listOn(profile, ListingType.BIN); expireNow(l); assertTrue(tx.expire(l.id())); }
         delete(seller, berry);

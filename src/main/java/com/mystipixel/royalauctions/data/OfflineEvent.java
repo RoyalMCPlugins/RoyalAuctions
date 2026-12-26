@@ -20,7 +20,7 @@ public record OfflineEvent(String type, String item, double amount, long created
     }
 
     public static final String SOLD = "SOLD";
-    /** Sold with manual earnings collection on: the money waits in the collection. */
+    /** Sold, and the money waits: in the collection, or for the seller to be on the RoyalSkyblock profile that sold. */
     public static final String SOLD_WAITING = "SOLD_WAITING";
     public static final String OUTBID = "OUTBID";
     /** Outbid, and the bid goes back to the RoyalSkyblock profile that paid it once the player is on it. */

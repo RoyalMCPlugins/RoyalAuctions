@@ -120,6 +120,7 @@ final class AdminCommand {
 
     private UUID usage(CommandSender sender) {
         messages.sendLines(sender, "admin.usage");
+        messages.sendLines(sender, "admin.usage-profiles");
         return null;
     }
 

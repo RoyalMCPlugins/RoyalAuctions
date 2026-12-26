@@ -148,6 +148,8 @@ away:
   sold: "{prefix} &a✔ Sold &f{item}&a for &f{amount}&a."
   # With listings.manual-earnings-collection on: the money waits in the collection.
   sold-waiting: "{prefix} &a✔ Sold &f{item}&a for &f{amount}&a — collect your earnings in &e/ah collect&a."
+  # On a RoyalSkyblock server: the money is paid while the player is on the profile that sold.
+  sold-elsewhere: "{prefix} &a✔ Sold &f{item}&a for &f{amount}&a. The money goes to that profile."
   outbid: "{prefix} &c⇧ Outbid on &f{item}&c — your &f{amount}&c was refunded."
   # On a RoyalSkyblock server: the refund is paid while the player is on the profile that bid.
   outbid-waiting: "{prefix} &c⇧ Outbid on &f{item}&c — your &f{amount}&c goes back to that profile."
@@ -226,6 +228,8 @@ admin:
     - "&e/ah admin ban [item] &7- stop an item (default: the held one) from being listed"
     - "&e/ah admin unban <item> &7- allow it again"
     - "&e/ah admin bans &7- show banned items"
+  # Shown below usage.
+  usage-profiles:
     - "&e/ah admin unbind <player> <profile> confirm &7- move what is left on a deleted profile to one they have"
     - "&e/ah admin old-data [player] &7- things from before RoyalSkyblock: list players, or move one's to a profile"
     - "&e/ah admin skyblock-removed confirm &7- RoyalSkyblock was removed for good"
@@ -246,11 +250,11 @@ admin:
   banned-in-config: "{prefix}&e{item} is banned in config.yml (listings.banned-items); remove it there."
   bans: "{prefix}&eBanned items: &f{items}"
   unbind-usage: "{prefix}&eUsage: &f/ah admin unbind <player> <profile> confirm&e. It moves what they have on profiles that are not theirs any more."
-  unbind-confirm: "{prefix}&eAuctions, items and money of &f{player} &eon profiles that are not theirs any more go to &f{profile}&e. If they just left a coop, its members may still claim what they left there, and would get nothing: wait for that first. Repeat the command with &fconfirm&e."
+  unbind-ask: "{prefix}&eAuctions, items and money of &f{player} &eon profiles that are not theirs any more go to &f{profile}&e. If they just left a coop, its members may still claim what they left there, and would get nothing: wait for that first. Repeat the command with &fconfirm&e."
   unbind-no-profile: "{prefix}&c{player} has no profile &f{profile}&c. Theirs are: &f{profiles}"
   unbind-ironman: "{prefix}&c{profile} is an Ironman profile, so nothing can be moved there."
   unbind-nothing: "{prefix}&7{player} has nothing on profiles that are not theirs any more."
-  unbound: "{prefix}&aWhat &f{player} &ahad on profiles that are gone is on &f{profile} &anow."
+  unbind-done: "{prefix}&aWhat &f{player} &ahad on profiles that are gone is on &f{profile} &anow."
   # The same command once RoyalSkyblock was removed for good.
   unbind-confirm-removed: "{prefix}&eThis server has no profiles any more. &f/ah admin unbind {player} confirm &egives them what they had on each of theirs."
   unbind-not-confirmed: "{prefix}&eRoyalSkyblock is missing or failed to load. Only if it was removed for good: &f/ah admin skyblock-removed confirm&e, then restart and try again."

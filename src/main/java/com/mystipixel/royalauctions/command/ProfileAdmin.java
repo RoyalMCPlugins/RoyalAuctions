@@ -95,7 +95,7 @@ public final class ProfileAdmin {
             } else if (to.ironman()) {
                 messages.send(sender, "admin.unbind-ironman", "profile", to.name());
             } else if (!confirmed) {
-                messages.send(sender, "admin.unbind-confirm", "player", name, "profile", to.name());
+                messages.send(sender, "admin.unbind-ask", "player", name, "profile", to.name());
             } else {
                 Set<UUID> own = new HashSet<>();
                 profiles.forEach(profile -> own.add(profile.id()));
@@ -115,7 +115,7 @@ public final class ProfileAdmin {
                     logger.info(by + " moved the auctions, items and money of " + name + " (" + player + ") on profile " + gone
                             + ", which is not theirs any more, to " + to.name() + " (" + to.id() + ").");
                 }
-                workers.sync(() -> messages.send(sender, left.isEmpty() ? "admin.unbind-nothing" : "admin.unbound",
+                workers.sync(() -> messages.send(sender, left.isEmpty() ? "admin.unbind-nothing" : "admin.unbind-done",
                         "player", name, "profile", to.name()));
             } catch (Exception e) {
                 workers.sync(() -> failed(sender, "moving auctions of " + name, e));
