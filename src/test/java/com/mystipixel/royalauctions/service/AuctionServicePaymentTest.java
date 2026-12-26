@@ -82,7 +82,7 @@ class AuctionServicePaymentTest {
 
     @Test void rejectedSellerCreditRemainsOwedAndIsNotAuditedAsPaid() throws Exception {
         service.purchase(buyer, seed(ListingType.BIN), () -> {}); service.recover();
-        assertEquals(AuctionTransactions.State.READY, owed().state()); assertEquals(1, db.collectionItems(buyerId).size());
+        assertEquals(AuctionTransactions.State.READY, owed().state()); assertEquals(1, db.collectionItems(buyerId, null).size());
         verify(guard, never()).report(eq(sellerId), any(), eq("sale"), anyDouble(), eq(true), any(), any(), any());
         verify(guard, never()).saleIncome(eq(sellerId), any(), any(), anyDouble(), any(), any(), any(), any());
         verify(vault).withdraw(buyer, 50); verify(vault).deposit(seller, 50);
@@ -107,7 +107,7 @@ class AuctionServicePaymentTest {
     @Test void expiryPayoutRejectionLeavesRecoverableCredit() throws Exception {
         Listing l = seed(ListingType.AUCTION); service.placeBid(buyer, l, 50, () -> {});
         sql("UPDATE ra_listings SET expires_at=0"); service.sweepExpired(); service.recover();
-        assertEquals(AuctionTransactions.State.READY, owed().state()); assertEquals(1, db.collectionItems(buyerId).size());
+        assertEquals(AuctionTransactions.State.READY, owed().state()); assertEquals(1, db.collectionItems(buyerId, null).size());
         verify(guard, never()).report(any(), any(), eq("auction-sale"), anyDouble(), eq(true), any(), any(), any());
         when(vault.deposit(seller, 50)).thenReturn(true); sql("UPDATE ra_operations SET updated_at=0 WHERE state='READY'"); service.recover();
         assertTrue(db.transactions().pending(50).isEmpty());
@@ -233,18 +233,18 @@ class AuctionServicePaymentTest {
         service.adminRemove(console, l.id(), true); service.recover();
         verify(vault).deposit(buyer, 80); verify(vault, never()).deposit(eq(seller), anyDouble());
         verify(guard).report(eq(buyerId), any(), eq("bid-refund"), eq(80d), eq(true), any(), any(), any());
-        assertEquals(1, db.collectionItems(sellerId).size()); assertTrue(db.collectionItems(buyerId).isEmpty());
+        assertEquals(1, db.collectionItems(sellerId, null).size()); assertTrue(db.collectionItems(buyerId, null).isEmpty());
         assertEquals(ListingStatus.CANCELLED, db.getListing(l.id()).orElseThrow().status());
         assertEquals(List.of(OfflineEvent.REMOVED), events(sellerId)); assertEquals(List.of(OfflineEvent.REFUND), events(buyerId));
         service.adminRemove(console, l.id(), true);
-        assertEquals(1, db.collectionItems(sellerId).size(), "a second removal finds nothing to take down");
+        assertEquals(1, db.collectionItems(sellerId, null).size(), "a second removal finds nothing to take down");
         assertTrue(db.transactions().pending(50).isEmpty());
     }
     @Test void aDeletedListingGivesNothingBack() throws Exception {
         Listing l = seed(ListingType.BIN);
         var console = mock(org.bukkit.command.CommandSender.class); when(console.getName()).thenReturn("CONSOLE");
         service.adminRemove(console, l.id(), false);
-        assertTrue(db.collectionItems(sellerId).isEmpty()); assertEquals(List.of(OfflineEvent.DELETED), events(sellerId));
+        assertTrue(db.collectionItems(sellerId, null).isEmpty()); assertEquals(List.of(OfflineEvent.DELETED), events(sellerId));
         assertEquals(ListingStatus.CANCELLED, db.getListing(l.id()).orElseThrow().status());
     }
     @Test void removeAllTakesDownOneSellersListingsOrEveryones() throws Exception {
@@ -252,7 +252,7 @@ class AuctionServicePaymentTest {
         var console = mock(org.bukkit.command.CommandSender.class); when(console.getName()).thenReturn("CONSOLE");
         service.adminRemoveAll(console, buyerId); assertEquals(2, db.countActive());
         service.adminRemoveAll(console, null); assertEquals(0, db.countActive());
-        assertEquals(2, db.collectionItems(sellerId).size());
+        assertEquals(2, db.collectionItems(sellerId, null).size());
         verify(messages).send(console, "admin.removed-all", "count", "2", "skipped", "0");
     }
     @Test void aBannedItemIsRefusedUntilUnbanned() throws Exception {

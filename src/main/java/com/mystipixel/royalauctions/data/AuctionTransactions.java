@@ -43,6 +43,12 @@ public final class AuctionTransactions {
     private volatile java.util.function.BooleanSupplier announceHeldSales = () -> false;
     /** Reads {@code listings.manual-earnings-collection}, so a reload applies to the next sale. */
     public void announceHeldSales(java.util.function.BooleanSupplier setting) { announceHeldSales = setting; }
+    /**
+     * Stands in for a deleted profile where its bid still leads or its exchange is still open: the auction goes on for
+     * the seller, and what would go to that profile goes nowhere.
+     */
+    public static final UUID GONE = new UUID(0, 0);
+    static boolean gone(UUID profile) { return GONE.equals(profile); }
     /** Payout {@code expiry} marking one the player was already told about when it became due. */
     static final long ANNOUNCED = 1;
     public AuctionTransactions(TxRunner runner) { this.runner = runner; this.source = runner.dataSource(); }
@@ -147,14 +153,16 @@ public final class AuctionTransactions {
             return operation(rs);
         }
     }
-    private static Listing listing(Connection c, UUID id) throws SQLException {
-        try (PreparedStatement ps = statement(c, "SELECT * FROM ra_listings WHERE id=?", id); ResultSet rs = ps.executeQuery()) {
+    // Locked until the transaction ends: whose it is may be changed by a move or a deleted profile, and what follows
+    // from it must go to the profile it belongs to by then.
+    private Listing listing(Connection c, UUID id) throws SQLException {
+        try (PreparedStatement ps = statement(c, "SELECT * FROM ra_listings WHERE id=?" + runner.dialect().forUpdate(), id); ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) throw new Rejected("listing-gone");
             return AuctionDatabase.mapListing(rs);
         }
     }
-    private static CollectionItem item(Connection c, UUID id, UUID owner, UUID profile) throws SQLException {
-        try (PreparedStatement ps = statement(c, "SELECT * FROM ra_collection WHERE id=? AND owner_id=?", id, owner);
+    private CollectionItem item(Connection c, UUID id, UUID owner, UUID profile) throws SQLException {
+        try (PreparedStatement ps = statement(c, "SELECT * FROM ra_collection WHERE id=? AND owner_id=?" + runner.dialect().forUpdate(), id, owner);
              ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) throw new Rejected("collection-gone");
             if (!reaches(profile, uuid(rs.getString("profile_id")))) throw new Rejected("other-profile");
@@ -162,15 +170,17 @@ public final class AuctionTransactions {
         }
     }
     private static void addItem(Connection c, UUID id, UUID owner, UUID profile, byte[] bytes, CollectionItem.Reason reason, long now) throws SQLException {
+        if (gone(profile)) return;
         update(c, "INSERT INTO ra_collection(id,owner_id,item_data,reason,created_at,profile_id) VALUES (?,?,?,?,?,?)",
                 id, owner, ItemSerialization.toBase64(bytes), reason, now, profile);
     }
     /**
-     * Whether a player on {@code active} may have what belongs to {@code owned}. Null for {@code owned} is anything
-     * from before listings knew their profile: it belongs to the player on every profile. Null for {@code active}
-     * is a server without profiles.
+     * Whether a player on {@code active} may have what belongs to {@code owned}. Null is a server without profiles:
+     * what was made there has none, and what belongs to a profile isn't handed out there.
      */
-    public static boolean reaches(UUID active, UUID owned) { return active == null || owned == null || active.equals(owned); }
+    public static boolean reaches(UUID active, UUID owned) { return Objects.equals(active, owned); }
+    // reaches() in SQL; takes the profile twice
+    static String on(String column) { return "(" + column + "=? OR (" + column + " IS NULL AND ? IS NULL))"; }
     private static void validMoney(double amount, boolean zeroAllowed) throws Rejected {
         if (!Double.isFinite(amount) || amount < 0 || (!zeroAllowed && amount == 0)) throw new Rejected("invalid-amount");
     }
@@ -284,7 +294,8 @@ public final class AuctionTransactions {
             CollectionItem ci = item(c, collection, l.sellerId(), l.sellerProfile());
             if (!Arrays.equals(ci.itemData(), l.itemData())) throw new Rejected("item-changed");
             if (limit >= 0) {
-                try (PreparedStatement ps = statement(c, "SELECT COUNT(*) FROM ra_listings WHERE seller_id=? AND status IN ('ACTIVE','DRAFT')", l.sellerId());
+                try (PreparedStatement ps = statement(c, "SELECT COUNT(*) FROM ra_listings WHERE seller_id=? AND status IN ('ACTIVE','DRAFT') AND " + on("seller_profile"),
+                        l.sellerId(), l.sellerProfile(), l.sellerProfile());
                      ResultSet rs = ps.executeQuery()) {
                     rs.next(); if (rs.getInt(1) >= limit) throw new Rejected("listing-limit");
                 }
@@ -299,22 +310,16 @@ public final class AuctionTransactions {
 
     /** Must commit before the external call starts. Failed CAS means the caller MUST NOT call it. */
     public boolean begin(UUID id, String worker) throws SQLException {
-        try (Connection c = source.getConnection()) {
-            return update(c, "UPDATE ra_operations SET state='APPLYING',worker=?,updated_at=? "
-                    + "WHERE id=? AND (state='PREPARED' OR state='READY')", worker, System.currentTimeMillis(), id) == 1;
-        }
+        return transaction(c -> update(c, "UPDATE ra_operations SET state='APPLYING',worker=?,updated_at=? "
+                + "WHERE id=? AND (state='PREPARED' OR state='READY')", worker, System.currentTimeMillis(), id) == 1);
     }
     /** A known failure has not moved value. Exceptions/unknown outcomes must remain APPLYING. */
     public void acknowledge(UUID id, boolean success) throws SQLException {
-        try (Connection c = source.getConnection()) {
-            update(c, "UPDATE ra_operations SET state=?,updated_at=? WHERE id=? AND state='APPLYING'",
-                    success ? State.APPLIED : State.FAILED, System.currentTimeMillis(), id);
-        }
+        transaction(c -> update(c, "UPDATE ra_operations SET state=?,updated_at=? WHERE id=? AND state='APPLYING'",
+                success ? State.APPLIED : State.FAILED, System.currentTimeMillis(), id));
     }
     public void abandon(UUID id) throws SQLException {
-        try (Connection c = source.getConnection()) {
-            update(c, "UPDATE ra_operations SET state='FAILED',updated_at=? WHERE id=? AND state='PREPARED'", System.currentTimeMillis(), id);
-        }
+        transaction(c -> update(c, "UPDATE ra_operations SET state='FAILED',updated_at=? WHERE id=? AND state='PREPARED'", System.currentTimeMillis(), id));
         finish(id);
     }
 
@@ -349,7 +354,7 @@ public final class AuctionTransactions {
         if (changed == 0) return false;
         Operation o = get(c, id);
         if (o.state == State.FAILED) {
-            if (o.kind == Kind.PAYOUT) {
+            if (o.kind == Kind.PAYOUT && !gone(o.profile)) {
                 update(c, "UPDATE ra_operations SET state='READY',updated_at=? WHERE id=?", System.currentTimeMillis(), id);
                 return true;
             }
@@ -359,17 +364,17 @@ public final class AuctionTransactions {
             case BID -> {
                 Listing l = listing(c, o.listing);
                 update(c, "UPDATE ra_listings SET current_bid=?,top_bidder_id=?,top_bidder_name=?,bid_count=bid_count+1,expires_at=?,sort_price=?,bidder_profile=? WHERE id=?",
-                        o.amount, o.player, o.playerName, o.expiry, Math.max(o.amount, l.price()),
-                        // raised where profiles aren't known: the money is still the one profile's
-                        o.raise != null && o.profile == null ? l.bidderProfile() : o.profile, o.listing);
-                update(c, "INSERT INTO ra_bids(listing_id,bidder_id,bidder_name,amount,created_at) VALUES (?,?,?,?,?)",
-                        o.listing, o.player, o.playerName, o.amount, o.created);
+                        o.amount, o.player, o.playerName, o.expiry, Math.max(o.amount, l.price()), o.profile, o.listing);
+                update(c, "INSERT INTO ra_bids(listing_id,bidder_id,bidder_name,amount,created_at,profile_id) VALUES (?,?,?,?,?,?)",
+                        o.listing, o.player, o.playerName, o.amount, o.created, o.profile);
                 // a leader raising their own bid only paid the difference, so nothing goes back
                 if (l.hasBids() && o.raise == null) refundOutbid(c, key("refund/" + o.id), l, l.topBidderId(), l.topBidderName(), l.bidderProfile(), l.currentBid());
             }
             case BUY -> settle(c, listing(c, o.listing), o.player, o.playerName, o.profile, o.amount);
             case CREATE -> {
-                update(c, "UPDATE ra_listings SET status='ACTIVE' WHERE id=? AND status='DRAFT'", o.listing);
+                // the profile was deleted before it was up, and the item with it
+                if (gone(o.profile)) update(c, "DELETE FROM ra_listings WHERE id=? AND status='DRAFT'", o.listing);
+                else update(c, "UPDATE ra_listings SET status='ACTIVE' WHERE id=? AND status='DRAFT'", o.listing);
                 update(c, "DELETE FROM ra_collection WHERE id=? AND owner_id=?", o.collection, o.player);
             }
             case CLAIM -> update(c, "DELETE FROM ra_collection WHERE id=? AND owner_id=?", o.collection, o.player);
@@ -377,7 +382,7 @@ public final class AuctionTransactions {
                 // already announced: a held sale as SOLD_WAITING when it settled, a profile's refund as OUTBID_WAITING
                 if (o.expiry != ANNOUNCED) {
                     Listing l = listing(c, o.listing);
-                    event(c, o.player, o.note, l.displayName(), o.amount, o.currency);
+                    event(c, o.player, o.profile, o.note, l.displayName(), o.amount, o.currency);
                 }
             }
             case CAPTURE -> { /* The captured item is now available in collection. */ }
@@ -386,9 +391,10 @@ public final class AuctionTransactions {
         release(c, id);
         return true;
     }
-    private static void event(Connection c, UUID player, String type, String name, double amount, String currency) throws SQLException {
-        update(c, "INSERT INTO ra_events(player_id,type,item,amount,created_at,currency) VALUES (?,?,?,?,?,?)",
-                player, type, name, amount, System.currentTimeMillis(), currency);
+    private static void event(Connection c, UUID player, UUID profile, String type, String name, double amount, String currency) throws SQLException {
+        if (gone(profile)) return;
+        update(c, "INSERT INTO ra_events(player_id,type,item,amount,created_at,currency,profile_id) VALUES (?,?,?,?,?,?,?)",
+                player, type, name, amount, System.currentTimeMillis(), currency, profile);
     }
     private static void payout(Connection c, UUID id, Listing l, UUID player, String name, UUID profile, double amount, String reason) throws SQLException {
         payout(c, id, l, player, name, profile, amount, reason, 0);
@@ -396,14 +402,14 @@ public final class AuctionTransactions {
     private static void payout(Connection c, UUID id, Listing l, UUID player, String name, UUID profile, double amount, String reason,
                                long expiry) throws SQLException {
         validMoney(amount, true);
-        if (amount == 0) return;
+        if (amount == 0 || gone(profile)) return;
         insert(c, new Operation(id, Kind.PAYOUT, State.READY, l.id(), null, player, name,
                 amount, expiry, System.currentTimeMillis(), 0, null, reason, l.currency(), null, profile));
     }
     // A refund for a profile may wait long for the player to be on it, and they should hear of it in time to bid again.
     private static void refundOutbid(Connection c, UUID id, Listing l, UUID player, String name, UUID profile, double amount) throws SQLException {
         payout(c, id, l, player, name, profile, amount, OfflineEvent.OUTBID, profile == null ? 0 : ANNOUNCED);
-        if (profile != null && amount > 0) event(c, player, OfflineEvent.OUTBID_WAITING, l.displayName(), amount, l.currency());
+        if (profile != null && amount > 0) event(c, player, profile, OfflineEvent.OUTBID_WAITING, l.displayName(), amount, l.currency());
     }
     private void settle(Connection c, Listing l, UUID buyer, String name, UUID profile, double price) throws SQLException {
         double tax = taxTerms(c, l.id()).map(t -> t.taxOn(price)).orElse(0.0);
@@ -414,8 +420,8 @@ public final class AuctionTransactions {
         // the seller is paid the price less the tax; the tax leaves the economy
         double earned = Math.max(0, Amounts.sum(price, -tax));
         payout(c, key("sale/" + l.id()), l, l.sellerId(), l.sellerName(), l.sellerProfile(), earned, OfflineEvent.SOLD, held ? ANNOUNCED : 0);
-        if (held && earned > 0) event(c, l.sellerId(), OfflineEvent.SOLD_WAITING, l.displayName(), earned, l.currency());
-        if (l.isAuction()) event(c, buyer, "WON", l.displayName(), price, l.currency());
+        if (held && earned > 0) event(c, l.sellerId(), l.sellerProfile(), OfflineEvent.SOLD_WAITING, l.displayName(), earned, l.currency());
+        if (l.isAuction()) event(c, buyer, profile, "WON", l.displayName(), price, l.currency());
     }
 
     private static Optional<TaxTerms> taxTerms(Connection c, UUID listing) throws SQLException {
@@ -438,7 +444,7 @@ public final class AuctionTransactions {
             else {
                 update(c, "UPDATE ra_listings SET status='EXPIRED' WHERE id=?", l.id());
                 addItem(c, key("settlement/" + l.id()), l.sellerId(), l.sellerProfile(), l.itemData(), CollectionItem.Reason.EXPIRED, System.currentTimeMillis());
-                event(c, l.sellerId(), "EXPIRED", null, 1, l.currency());
+                event(c, l.sellerId(), l.sellerProfile(), "EXPIRED", null, 1, l.currency());
             }
             release(c, id); return true;
         }); } catch (Rejected busy) { return false; }
@@ -469,7 +475,7 @@ public final class AuctionTransactions {
             if (l.isAuction() && l.hasBids())
                 payout(c, key("removed/" + l.id()), l, l.topBidderId(), l.topBidderName(), l.bidderProfile(), l.currentBid(), OfflineEvent.REFUND);
             if (giveBack) addItem(c, key("settlement/" + l.id()), l.sellerId(), l.sellerProfile(), l.itemData(), CollectionItem.Reason.CANCELLED, System.currentTimeMillis());
-            event(c, l.sellerId(), giveBack ? OfflineEvent.REMOVED : OfflineEvent.DELETED, l.displayName(), 0, l.currency());
+            event(c, l.sellerId(), l.sellerProfile(), giveBack ? OfflineEvent.REMOVED : OfflineEvent.DELETED, l.displayName(), 0, l.currency());
             release(c, id); return l;
         });
     }
@@ -487,14 +493,11 @@ public final class AuctionTransactions {
             List<Operation> out = new ArrayList<>(); while (rs.next()) out.add(operation(rs)); return out;
         }
     }
-    public List<Operation> unclaimedEarnings(UUID seller) throws SQLException {
-        return unclaimedEarnings(seller, null);
-    }
-    /** {@code profile}: only what a seller on it may have; null for everything. */
+    /** What a seller on {@code profile} may collect; null on a server without profiles. */
     public List<Operation> unclaimedEarnings(UUID seller, UUID profile) throws SQLException {
         try (Connection c = source.getConnection(); PreparedStatement ps = statement(c,
                 "SELECT * FROM ra_operations WHERE state='READY' AND kind='PAYOUT' AND note='SOLD' AND player_id=? "
-                        + "AND (? IS NULL OR profile_id IS NULL OR profile_id=?) ORDER BY created_at,id", seller, profile, profile);
+                        + "AND " + on("profile_id") + " ORDER BY created_at,id", seller, profile, profile);
              ResultSet rs = ps.executeQuery()) {
             List<Operation> out = new ArrayList<>(); while (rs.next()) out.add(operation(rs)); return out;
         }
@@ -506,10 +509,8 @@ public final class AuctionTransactions {
     public void defer(UUID id) throws SQLException {
         long now = System.currentTimeMillis();
         // READY rows already wait a minute after updated_at; APPLIED and FAILED ones wait until it.
-        try (Connection c = source.getConnection()) {
-            update(c, "UPDATE ra_operations SET updated_at=CASE WHEN state='READY' THEN ? ELSE ? END "
-                    + "WHERE id=? AND state IN ('READY','APPLIED','FAILED')", now, now + RETRY_DELAY_MILLIS, id);
-        }
+        transaction(c -> update(c, "UPDATE ra_operations SET updated_at=CASE WHEN state='READY' THEN ? ELSE ? END "
+                + "WHERE id=? AND state IN ('READY','APPLIED','FAILED')", now, now + RETRY_DELAY_MILLIS, id));
     }
     private static final long RETRY_DELAY_MILLIS = 60_000;
     public int heldCount() throws SQLException {
@@ -525,8 +526,8 @@ public final class AuctionTransactions {
         return recoverable(limit, holdSales, null);
     }
     /**
-     * {@code payable}: leave READY payouts to anyone else alone; null for no such limit. Each player's value is the
-     * profile they are on. Of coop members on different profiles, one's payout may come back for another's profile,
+     * {@code payable}: leave READY payouts to anyone else alone. Each player's value is the profile they are on.
+     * Null on a server without profiles: everyone, but nothing that belongs to a profile. Of coop members on different profiles, one's payout may come back for another's profile,
      * so the caller still asks {@link #reaches}.
      */
     public List<Operation> recoverable(int limit, boolean holdSales, Map<UUID, UUID> payable) throws SQLException {
@@ -534,10 +535,10 @@ public final class AuctionTransactions {
         // One index range per branch. READY rows are all payouts, so the ranges either side of 'SOLD'
         // skip the held sales without reading them.
         List<UUID> players = payable == null ? List.of() : List.copyOf(payable.keySet());
-        List<UUID> profiles = payable == null ? List.of() : payable.values().stream().filter(Objects::nonNull).distinct().toList();
-        String to = payable == null ? "" : payable.isEmpty() ? " AND 1=0"
+        List<UUID> profiles = payable == null ? List.of() : payable.values().stream().distinct().toList();
+        String to = payable == null ? " AND profile_id IS NULL" : payable.isEmpty() ? " AND 1=0"
                 : " AND player_id IN (" + marks(players) + ")"
-                + (profiles.isEmpty() ? "" : " AND (profile_id IS NULL OR profile_id IN (" + marks(profiles) + "))");
+                + " AND profile_id IN (" + marks(profiles) + ")";
         List<Object> args = new ArrayList<>(List.of(now, prepared));
         String readyBranch;
         if (holdSales) {
@@ -560,17 +561,20 @@ public final class AuctionTransactions {
 
     /** What a player has waiting on one profile: items in the collection and money still to be paid, per currency. */
     public record Waiting(int items, Map<String, Double> money) { }
-    /** What waits for the player on other profiles than {@code profile}, by profile. */
+    /**
+     * What waits for the player on other profiles than {@code profile}, by profile. Null as the key: from before the
+     * server had profiles, and not yet given to one.
+     */
     public Map<UUID, Waiting> waitingElsewhere(UUID player, UUID profile) throws SQLException {
         Map<UUID, Integer> items = new LinkedHashMap<>();
         Map<UUID, Map<String, Double>> money = new LinkedHashMap<>();
         try (Connection c = source.getConnection()) {
             try (PreparedStatement ps = statement(c, "SELECT profile_id,COUNT(*) FROM ra_collection "
-                    + "WHERE owner_id=? AND profile_id<>? GROUP BY profile_id", player, profile); ResultSet rs = ps.executeQuery()) {
+                    + "WHERE owner_id=? AND (profile_id IS NULL OR profile_id<>?) GROUP BY profile_id", player, profile); ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) items.put(uuid(rs.getString(1)), rs.getInt(2));
             }
             try (PreparedStatement ps = statement(c, "SELECT profile_id,currency,SUM(amount) FROM ra_operations "
-                    + "WHERE state='READY' AND player_id=? AND profile_id<>? GROUP BY profile_id,currency", player, profile); ResultSet rs = ps.executeQuery()) {
+                    + "WHERE state='READY' AND player_id=? AND (profile_id IS NULL OR profile_id<>?) GROUP BY profile_id,currency", player, profile); ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) money.computeIfAbsent(uuid(rs.getString(1)), id -> new LinkedHashMap<>()).put(rs.getString(2), rs.getDouble(3));
             }
         }
@@ -580,46 +584,139 @@ public final class AuctionTransactions {
         return out;
     }
 
+    /** The states and tables that hold what is a player's now, for the questions below; history is left alone. */
+    private static final String OPEN = "state IN ('PREPARED','APPLYING','APPLIED','FAILED','READY')";
+
     /**
-     * Everything the player has on profile {@code from} belongs to {@code to} from now on, or to the player on every
-     * profile when that is null: a coop member who left and was paid out. Nothing left on {@code from} is no error.
+     * Everything {@code from} has on {@code profile} belongs to {@code to} on {@code target} from now on; a null
+     * profile is a server without profiles. {@code name}: the new owner's, null to keep the one there. Part of the
+     * caller's transaction. An exchange under way moves along: it finishes with the owner it finds here.
      */
-    public void moveProfile(UUID player, UUID from, UUID to) throws SQLException {
-        transaction(c -> {
-            // also what is under way: it finishes with the profile it finds here
-            update(c, "UPDATE ra_operations SET profile_id=? WHERE player_id=? AND profile_id=? AND state<>'DONE'", to, player, from);
-            update(c, "UPDATE ra_collection SET profile_id=? WHERE owner_id=? AND profile_id=?", to, player, from);
-            update(c, "UPDATE ra_listings SET seller_profile=? WHERE seller_id=? AND seller_profile=? AND status IN ('ACTIVE','DRAFT')", to, player, from);
-            update(c, "UPDATE ra_listings SET bidder_profile=? WHERE status='ACTIVE' AND top_bidder_id=? AND bidder_profile=?", to, player, from);
-            return null;
-        });
-    }
-    /**
-     * Everything {@code former} has on {@code profile} belongs to {@code heir}, another member of that coop.
-     * An exchange under way stays with who began it. Safe to repeat.
-     */
-    public void moveOwner(UUID former, UUID profile, UUID heir, String heirName) throws SQLException {
-        transaction(c -> {
-            update(c, "UPDATE ra_operations SET player_id=?,player_name=?,"
-                    // the heir wasn't told of the refund yet
-                    + "expiry=CASE WHEN note='OUTBID' THEN 0 ELSE expiry END WHERE player_id=? AND profile_id=? AND state='READY'", heir, heirName, former, profile);
-            // one being handed out right now is deleted by its old owner's id, so it stays
-            update(c, "UPDATE ra_collection SET owner_id=? WHERE owner_id=? AND profile_id=? AND NOT EXISTS "
-                    + "(SELECT 1 FROM ra_operations o WHERE o.player_id=? AND o.state NOT IN ('DONE','READY') AND o.collection_id=ra_collection.id)", heir, former, profile, former);
-            update(c, "UPDATE ra_listings SET seller_id=?,seller_name=? WHERE seller_id=? AND seller_profile=? AND status='ACTIVE'", heir, heirName, former, profile);
+    void move(Connection c, UUID from, UUID profile, UUID to, UUID target, String name) throws SQLException {
+        // First, so an exchange of theirs that is finishing right now is either done, and found below, or sees this.
+        moveOperations(c, from, profile, to, target, name);
+        if (from.equals(to)) {
+            update(c, "UPDATE ra_bids SET profile_id=? WHERE bidder_id=? AND " + on("profile_id")
+                    + " AND listing_id IN (SELECT id FROM ra_listings WHERE status='ACTIVE')", target, from, profile, profile);
+        } else {
             // the bids that lead, before the listing changes hands, so View Bids shows those auctions
-            update(c, "UPDATE ra_bids SET bidder_id=?,bidder_name=? WHERE bidder_id=? AND listing_id IN "
-                    + "(SELECT id FROM ra_listings WHERE status='ACTIVE' AND top_bidder_id=? AND bidder_profile=?)", heir, heirName, former, former, profile);
-            update(c, "UPDATE ra_listings SET top_bidder_id=?,top_bidder_name=? WHERE status='ACTIVE' AND top_bidder_id=? AND bidder_profile=?", heir, heirName, former, profile);
-            return null;
-        });
+            update(c, "UPDATE ra_bids SET bidder_id=?,bidder_name=COALESCE(?,bidder_name),profile_id=? WHERE bidder_id=? AND " + on("profile_id")
+                    + " AND listing_id IN (SELECT id FROM ra_listings WHERE status='ACTIVE' AND top_bidder_id=? AND " + on("bidder_profile") + ")",
+                    to, name, target, from, profile, profile, from, profile, profile);
+        }
+        update(c, "UPDATE ra_listings SET seller_id=?,seller_name=COALESCE(?,seller_name),seller_profile=? WHERE seller_id=? AND "
+                + on("seller_profile") + " AND status IN ('ACTIVE','DRAFT')", to, name, target, from, profile, profile);
+        update(c, "UPDATE ra_listings SET top_bidder_id=?,top_bidder_name=COALESCE(?,top_bidder_name),bidder_profile=? WHERE status='ACTIVE' AND top_bidder_id=? AND "
+                + on("bidder_profile"), to, name, target, from, profile, profile);
+        // again, for a payment made between the two by someone else's bid or purchase; none can follow now
+        moveOperations(c, from, profile, to, target, name);
+        update(c, "UPDATE ra_collection SET owner_id=?,profile_id=? WHERE owner_id=? AND " + on("profile_id"), to, target, from, profile, profile);
+        // a new owner is not told what happened to the former one
+        if (from.equals(to)) update(c, "UPDATE ra_events SET profile_id=? WHERE player_id=? AND " + on("profile_id"), target, from, profile, profile);
+        else update(c, "DELETE FROM ra_events WHERE player_id=? AND " + on("profile_id"), from, profile, profile);
     }
-    /** Lets the player have everything of theirs on every profile, such as what is left on a deleted one. */
-    public int unbind(UUID player) throws SQLException {
-        return transaction(c -> update(c, "UPDATE ra_operations SET profile_id=NULL WHERE player_id=? AND profile_id IS NOT NULL AND state='READY'", player)
-                + update(c, "UPDATE ra_collection SET profile_id=NULL WHERE owner_id=? AND profile_id IS NOT NULL", player)
-                + update(c, "UPDATE ra_listings SET seller_profile=NULL WHERE seller_id=? AND seller_profile IS NOT NULL AND status='ACTIVE'", player)
-                + update(c, "UPDATE ra_listings SET bidder_profile=NULL WHERE status='ACTIVE' AND top_bidder_id=? AND bidder_profile IS NOT NULL", player));
+    private static void moveOperations(Connection c, UUID from, UUID profile, UUID to, UUID target, String name) throws SQLException {
+        // a new owner wasn't told of a waiting refund yet
+        String told = from.equals(to) ? "" : "expiry=CASE WHEN kind='PAYOUT' AND note='OUTBID' THEN 0 ELSE expiry END,";
+        update(c, "UPDATE ra_operations SET " + told + "player_id=?,player_name=COALESCE(?,player_name),profile_id=? WHERE player_id=? AND "
+                + on("profile_id") + " AND " + OPEN, to, name, target, from, profile, profile);
+    }
+
+    /** What {@link #delete} did away with. */
+    record Deleted(int listings, int items, int payments, int leading) { }
+    /**
+     * A profile is gone, and with it everything {@code player} has on it: running auctions are cancelled and their
+     * leading bids refunded, items and unpaid money are deleted. A bid of theirs that leads stays, so the seller still
+     * gets their price, but nobody gets the item or a refund. Part of the caller's transaction.
+     *
+     * @throws com.mystipixel.royalcommon.profile.ProfileRows.NotYetException while someone's bid on or purchase of
+     *     one of the auctions is still going through
+     */
+    Deleted delete(Connection c, UUID player, UUID profile) throws SQLException {
+        giveUpOperations(c, player, profile);
+        List<Listing> running = new ArrayList<>();
+        try (PreparedStatement ps = statement(c, "SELECT * FROM ra_listings WHERE seller_id=? AND seller_profile=? AND status='ACTIVE'"
+                + runner.dialect().forUpdate(), player, profile); ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) running.add(AuctionDatabase.mapListing(rs));
+        }
+        for (Listing l : running) {
+            UUID id = UUID.randomUUID();
+            try { lock(c, "listing/" + l.id(), id); }
+            catch (Rejected busy) { throw new com.mystipixel.royalcommon.profile.ProfileRows.NotYetException("a bid on or purchase of listing " + l.id() + " is still going through"); }
+            update(c, "UPDATE ra_listings SET status='CANCELLED',seller_profile=? WHERE id=?", GONE, l.id());
+            boolean own = l.hasBids() && player.equals(l.topBidderId()) && profile.equals(l.bidderProfile());
+            if (l.isAuction() && l.hasBids() && !own)
+                payout(c, key("removed/" + l.id()), l, l.topBidderId(), l.topBidderName(), l.bidderProfile(), l.currentBid(), OfflineEvent.REFUND);
+            release(c, id);
+        }
+        update(c, "UPDATE ra_listings SET seller_profile=? WHERE seller_id=? AND seller_profile=? AND status='DRAFT'", GONE, player, profile);
+        update(c, "UPDATE ra_bids SET profile_id=? WHERE bidder_id=? AND profile_id=?", GONE, player, profile);
+        int leading = update(c, "UPDATE ra_listings SET bidder_profile=? WHERE status='ACTIVE' AND top_bidder_id=? AND bidder_profile=?", GONE, player, profile);
+        // after the listings, for the same reason as in move()
+        int payments = update(c, "DELETE FROM ra_operations WHERE player_id=? AND profile_id=? AND state='READY'", player, profile);
+        // again, for a payment that began between the two
+        giveUpOperations(c, player, profile);
+        int items = update(c, "DELETE FROM ra_collection WHERE owner_id=? AND profile_id=?", player, profile);
+        update(c, "DELETE FROM ra_events WHERE player_id=? AND profile_id=?", player, profile);
+        return new Deleted(running.size(), items, payments, leading);
+    }
+    private static void giveUpOperations(Connection c, UUID player, UUID profile) throws SQLException {
+        update(c, "UPDATE ra_operations SET profile_id=? WHERE player_id=? AND profile_id=? AND state IN ('PREPARED','APPLYING','APPLIED','FAILED')", GONE, player, profile);
+    }
+
+    private static final List<String[]> OWNED = List.of(
+            new String[] {"ra_listings", "seller_id", "seller_profile", "status IN ('ACTIVE','DRAFT')"},
+            new String[] {"ra_listings", "top_bidder_id", "bidder_profile", "status='ACTIVE'"},
+            new String[] {"ra_collection", "owner_id", "profile_id", "1=1"},
+            new String[] {"ra_operations", "player_id", "profile_id", OPEN});
+
+    /** Whether the player has anything on the profile; null: from before the server had profiles. */
+    boolean has(Connection c, UUID player, UUID profile) throws SQLException {
+        for (String[] of : OWNED) {
+            try (PreparedStatement ps = statement(c, "SELECT 1 FROM " + of[0] + " WHERE " + of[1] + "=? AND " + of[3] + " AND " + on(of[2]) + " LIMIT 1",
+                    player, profile, profile); ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return true;
+            }
+        }
+        return false;
+    }
+    boolean anyOnAProfile(Connection c) throws SQLException {
+        for (String[] of : OWNED) {
+            try (PreparedStatement ps = statement(c, "SELECT 1 FROM " + of[0] + " WHERE " + of[3] + " AND " + of[2] + " IS NOT NULL LIMIT 1");
+                 ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return true;
+            }
+        }
+        return false;
+    }
+    /** Players with something from before the server had profiles. */
+    List<UUID> withoutProfile(Connection c, int limit) throws SQLException {
+        Set<UUID> out = new LinkedHashSet<>();
+        for (String[] of : OWNED) {
+            try (PreparedStatement ps = statement(c, "SELECT DISTINCT " + of[1] + " FROM " + of[0] + " WHERE " + of[3] + " AND " + of[2]
+                    + " IS NULL AND " + of[1] + " IS NOT NULL LIMIT ?", limit); ResultSet rs = ps.executeQuery()) {
+                while (rs.next() && out.size() < limit) out.add(uuid(rs.getString(1)));
+            }
+        }
+        return List.copyOf(out);
+    }
+    /** The profiles the player has anything on, also ones that are gone for them. */
+    public Set<UUID> profilesOf(UUID player) throws SQLException {
+        Set<UUID> out = new LinkedHashSet<>();
+        try (Connection c = source.getConnection()) {
+            for (String[] of : OWNED) {
+                try (PreparedStatement ps = statement(c, "SELECT DISTINCT " + of[2] + " FROM " + of[0] + " WHERE " + of[1] + "=? AND " + of[3]
+                        + " AND " + of[2] + " IS NOT NULL", player); ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) out.add(uuid(rs.getString(1)));
+                }
+            }
+        }
+        out.remove(GONE);
+        return out;
+    }
+    /** Staff give a player what they have on {@code profile} to another of their profiles. */
+    public void moveProfile(UUID player, UUID profile, UUID target) throws SQLException {
+        transaction(c -> { move(c, player, profile, player, target, null); return null; });
     }
     public void heartbeat(String worker) throws SQLException {
         long now = System.currentTimeMillis();

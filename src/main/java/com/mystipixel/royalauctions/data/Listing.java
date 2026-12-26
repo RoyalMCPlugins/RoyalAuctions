@@ -36,7 +36,7 @@ public final class Listing implements AuctionListing {
     private final String priceKey;          // null until indexed, see PriceKey
     private final int quantity;             // how many the stack holds, once indexed
 
-    // the profiles the seller and the leading bidder were on; null = theirs on any profile
+    // the profiles the seller and the leading bidder were on; null = there were none
     private final UUID sellerProfile;
     private final UUID bidderProfile;
 
@@ -205,12 +205,12 @@ public final class Listing implements AuctionListing {
         return quantity;
     }
 
-    /** The RoyalSkyblock profile that gets the money, or the item back; null for the seller on any profile. */
+    @Override
     public UUID sellerProfile() {
         return sellerProfile;
     }
 
-    /** The profile that paid the leading bid and gets the item, or the bid back; null for the bidder on any profile. */
+    @Override
     public UUID bidderProfile() {
         return bidderProfile;
     }

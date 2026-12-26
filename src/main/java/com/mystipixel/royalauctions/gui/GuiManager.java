@@ -3,13 +3,13 @@ package com.mystipixel.royalauctions.gui;
 import com.mystipixel.royalauctions.api.AuctionCurrency;
 import com.mystipixel.royalauctions.api.AuctionMenus;
 import com.mystipixel.royalauctions.api.AuctionPreActionEvent.Action;
-import com.mystipixel.royalauctions.data.AuctionTransactions;
 import com.mystipixel.royalauctions.data.CollectionItem;
 import com.mystipixel.royalauctions.category.CategoryManager;
 import com.mystipixel.royalauctions.config.PluginConfig;
 import com.mystipixel.royalauctions.currency.Amounts;
 import com.mystipixel.royalauctions.currency.Currencies;
 import com.mystipixel.royalauctions.data.ItemPrices;
+import com.mystipixel.royalauctions.data.AuctionTransactions;
 import com.mystipixel.royalauctions.data.Listing;
 import com.mystipixel.royalauctions.data.ListingStatus;
 import com.mystipixel.royalauctions.data.ListingType;
@@ -78,7 +78,7 @@ public final class GuiManager {
     }
 
     public void openHub(Player player) {
-        if (drawnElsewhere(other -> other.hub(player))) return;
+        if (!service.ready(player) || drawnElsewhere(other -> other.hub(player))) return;
         int ticket = ticket(player);
         service.loadHubCounts(player.getUniqueId(), counts -> {
             if (!current(player, ticket)) return;
@@ -93,7 +93,7 @@ public final class GuiManager {
     }
 
     public void openBids(Player player, int page) {
-        if (drawnElsewhere(other -> other.bids(player))) return;
+        if (!service.ready(player) || drawnElsewhere(other -> other.bids(player))) return;
         int ticket = ticket(player);
         service.loadBidListings(player.getUniqueId(), listings -> {
             if (!current(player, ticket)) return;
@@ -101,11 +101,12 @@ public final class GuiManager {
             gui.populate(page);
             player.openInventory(gui.getInventory());
             playOpen(player, "bids");
+            if (page == 0) service.tellOtherAuctions(player, true, listings.size());
         });
     }
 
     public void openSeller(Player player, UUID sellerId, String sellerName) {
-        if (drawnElsewhere(other -> other.seller(player, sellerId, sellerName))) return;
+        if (!service.ready(player) || drawnElsewhere(other -> other.seller(player, sellerId, sellerName))) return;
         int ticket = ticket(player);
         service.loadSellerListings(sellerId, listings -> {
             if (!current(player, ticket)) return;
@@ -121,7 +122,7 @@ public final class GuiManager {
     }
 
     public void openBrowse(Player player, String category, String search, SortOrder sort, int page) {
-        if (drawnElsewhere(other -> other.browse(player, category, search))) return;
+        if (!service.ready(player) || drawnElsewhere(other -> other.browse(player, category, search))) return;
         // Open first, then fill: the page arrives async and the menu checks it is still open first.
         ticket(player);
         BrowseGui gui = new BrowseGui(this, player, category, search, sort);
@@ -173,13 +174,19 @@ public final class GuiManager {
     }
 
     /** Whether what belongs to {@code profile} goes to another profile than the one the player is on. */
+    /** Whether another profile of the player's leads, which would be refunded; a deleted one isn't. */
+    boolean otherProfileLeads(Player player, Listing listing) {
+        return player.getUniqueId().equals(listing.topBidderId()) && !AuctionTransactions.GONE.equals(listing.bidderProfile())
+                && onOtherProfile(player, listing.bidderProfile());
+    }
+
     public boolean onOtherProfile(Player player, UUID profile) {
-        return !AuctionTransactions.reaches(service.profile(player.getUniqueId()), profile);
+        return !service.isOn(player.getUniqueId(), profile);
     }
 
     public void openCollection(Player player) {
         openCollection(player, 0);
-        service.tellElsewhere(player);
+        if (service.isKnown(player.getUniqueId())) service.tellElsewhere(player);
     }
 
     // Re-reads the listing so the bid screen offers the current minimum bid, not the one captured earlier.
@@ -196,7 +203,7 @@ public final class GuiManager {
     }
 
     public void openCollection(Player player, int page) {
-        if (drawnElsewhere(other -> other.collection(player))) return;
+        if (!service.ready(player) || drawnElsewhere(other -> other.collection(player))) return;
         int ticket = ticket(player);
         service.loadCollection(player.getUniqueId(), items -> {
             if (!current(player, ticket)) return;
@@ -222,13 +229,14 @@ public final class GuiManager {
     }
 
     public void openListings(Player player, int page) {
-        if (drawnElsewhere(other -> other.listings(player))) return;
+        if (!service.ready(player) || drawnElsewhere(other -> other.listings(player))) return;
         int ticket = ticket(player);
-        service.loadSellerListings(player.getUniqueId(), listings -> {
+        service.loadOwnListings(player.getUniqueId(), listings -> {
             if (!current(player, ticket)) return;
             ListingsGui gui = new ListingsGui(this, player, listings);
             gui.populate(page);
             player.openInventory(gui.getInventory());
+            if (page == 0) service.tellOtherAuctions(player, false, listings.size());
         });
     }
 

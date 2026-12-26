@@ -18,17 +18,24 @@ public final class AuctionBidEvent extends Event {
     private final AuctionListing listing;
     private final UUID bidderId;
     private final String bidderName;
+    private final UUID bidderProfile;
     private final double amount;
     private final double paid;
 
     public AuctionBidEvent(AuctionListing listing, UUID bidderId, String bidderName, double amount, double paid) {
-        this.listing = listing; this.bidderId = bidderId; this.bidderName = bidderName; this.amount = amount; this.paid = paid;
+        this(listing, bidderId, bidderName, null, amount, paid);
+    }
+
+    public AuctionBidEvent(AuctionListing listing, UUID bidderId, String bidderName, UUID bidderProfile, double amount, double paid) {
+        this.bidderProfile = bidderProfile; this.listing = listing; this.bidderId = bidderId; this.bidderName = bidderName; this.amount = amount; this.paid = paid;
     }
 
     /** The auction with this bid on it. */
     public AuctionListing listing() { return listing; }
     public UUID bidderId() { return bidderId; }
     public String bidderName() { return bidderName; }
+    /** The RoyalSkyblock profile that bid; null without profiles. */
+    public UUID bidderProfile() { return bidderProfile; }
     /** The whole bid, in the listing's currency. */
     public double amount() { return amount; }
     /** What it cost them now: less than the bid for a leader raising their own. */

@@ -15,13 +15,14 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 
 /**
@@ -34,6 +35,8 @@ import java.util.logging.Level;
 public final class OfflineEventNotifier implements Listener {
 
     private static final long DELAY_TICKS = 60L;
+    // after RoyalSkyblock's own message about the change
+    private static final long SWITCH_DELAY_TICKS = 20L;
     private static final int MAX_LINES = 8;
 
     private final JavaPlugin plugin;
@@ -42,7 +45,7 @@ public final class OfflineEventNotifier implements Listener {
     private final Currencies currencies;
     private final PluginConfig config;
     private final Workers workers;
-    private final UnaryOperator<UUID> profiles; // the profile a player is on, or null
+    private final Profiles profiles;
     private final Set<UUID> delivering = ConcurrentHashMap.newKeySet();
     private final Set<UUID> again = ConcurrentHashMap.newKeySet();
     private final Set<UUID> remind = ConcurrentHashMap.newKeySet();
@@ -60,7 +63,7 @@ public final class OfflineEventNotifier implements Listener {
     }
 
     public OfflineEventNotifier(JavaPlugin plugin, AuctionDatabase db, MessageManager messages, Currencies currencies,
-                                PluginConfig config, Workers workers, UnaryOperator<UUID> profiles) {
+                                PluginConfig config, Workers workers, Profiles profiles) {
         this.plugin = plugin;
         this.db = db;
         this.messages = messages;
@@ -74,9 +77,19 @@ public final class OfflineEventNotifier implements Listener {
     public void onJoin(PlayerJoinEvent event) {
         UUID id = event.getPlayer().getUniqueId();
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            remind.add(id);
+            // with profiles the reminder comes with the profile, see entered()
+            if (profiles.wait(id) == null && profiles.active(id) == null) remind.add(id);
             start(id);
         }, DELAY_TICKS);
+    }
+
+    /** The player's profile is loaded, on join or after a change: reminds them of what waits on it. Main thread. */
+    public void entered(UUID id, boolean join) {
+        if (workers.closing()) return;
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            remind.add(id);
+            start(id);
+        }, join ? DELAY_TICKS : SWITCH_DELAY_TICKS);
     }
 
     /** Delivers now to an online recipient; offline players' notices wait for their join. */
@@ -134,13 +147,21 @@ public final class OfflineEventNotifier implements Listener {
             finish(id);
             return;
         }
+        // a notice says which of the player's profiles it is about
+        boolean named = events.values().stream().anyMatch(event -> event.profile() != null);
+        CompletableFuture<Map<UUID, String>> names = named ? profiles.names(id).exceptionally(e -> Map.of())
+                : CompletableFuture.completedFuture(Map.of());
+        names.thenAccept(found -> show(id, events, waiting, found));
+    }
+
+    private void show(UUID id, Map<Long, OfflineEvent> events, Waiting waiting, Map<UUID, String> names) {
         workers.sync(() -> {
             Player player = Bukkit.getPlayer(id);
             if (player == null || !player.isOnline()) {
                 finish(id);                      // left before delivery: the events stay queued
                 return;
             }
-            boolean pointedAtCollect = !events.isEmpty() && send(player, List.copyOf(events.values()));
+            boolean pointedAtCollect = !events.isEmpty() && send(player, List.copyOf(events.values()), names);
             if (waiting.any() && !pointedAtCollect) {
                 messages.send(player, "collection.waiting", "items", String.valueOf(waiting.items()),
                         "earnings", currencies.formatTotals(waiting.earnings(), messages.text("gui.amount-separator")));
@@ -164,7 +185,8 @@ public final class OfflineEventNotifier implements Listener {
     }
 
     private Waiting waiting(UUID id) throws SQLException {
-        UUID profile = profiles.apply(id);
+        if (profiles.wait(id) != null) return Waiting.NOTHING;
+        UUID profile = profiles.active(id);
         int items = db.countCollectionItems(id, profile);
         Map<String, Double> earnings = config.manualEarnings()
                 ? AuctionService.earningsByCurrency(db.transactions().unclaimedEarnings(id, profile)) : Map.of();
@@ -176,21 +198,32 @@ public final class OfflineEventNotifier implements Listener {
         if (again.remove(id)) start(id);
     }
 
+    private static final UUID HERE = new UUID(0, 0);
+
+    // nothing for a profile that isn't the player's any more
+    private String on(UUID profile, Map<UUID, String> names) {
+        return names.containsKey(profile) ? messages.text("away.on-profile", "profile", names.get(profile)) : "";
+    }
+
     // Returns true if a line pointing at /ah collect (won auction, expired listings) was shown.
-    private boolean send(Player player, List<OfflineEvent> events) {
+    private boolean send(Player player, List<OfflineEvent> events, Map<UUID, String> names) {
         messages.send(player, "away.header");
+        UUID here = profiles.active(player.getUniqueId());
 
         // Expired listings collapse into one count line however many sweeps produced them.
-        long expired = 0;
+        Map<UUID, Long> expired = new LinkedHashMap<>();
         for (OfflineEvent event : events) {
             if (OfflineEvent.EXPIRED.equals(event.type())) {
-                expired += (long) event.amount();
+                UUID profile = event.profile();
+                // names is empty when they couldn't be read
+                if (profile == null || profile.equals(here) || names.isEmpty()) expired.merge(HERE, (long) event.amount(), Long::sum);
+                else expired.merge(profile, (long) event.amount(), Long::sum);
             }
         }
 
         int lines = 0;
         int hidden = 0;
-        boolean pointedAtCollect = expired > 0;
+        boolean pointedAtCollect = expired.containsKey(HERE);
         for (OfflineEvent event : events) {
             if (OfflineEvent.EXPIRED.equals(event.type())) {
                 continue;
@@ -199,25 +232,28 @@ public final class OfflineEventNotifier implements Listener {
                 hidden++;
                 continue;
             }
-            String item = event.item() == null ? messages.text("away.unknown-item") : event.item();
+            boolean elsewhere = event.profile() != null && !event.profile().equals(here);
+            String item = (event.item() == null ? messages.text("away.unknown-item") : event.item())
+                    + (elsewhere ? on(event.profile(), names) : "");
             String amount = currencies.format(event.currency(), event.amount());
             switch (event.type()) {
                 case OfflineEvent.SOLD -> messages.send(player, "away.sold", "item", item, "amount", amount);
                 case OfflineEvent.SOLD_WAITING -> {
                     messages.send(player, "away.sold-waiting", "item", item, "amount", amount);
-                    pointedAtCollect = true;
+                    pointedAtCollect |= !elsewhere;
                 }
                 case OfflineEvent.OUTBID -> messages.send(player, "away.outbid", "item", item, "amount", amount);
-                case OfflineEvent.OUTBID_WAITING -> messages.send(player, "away.outbid-waiting", "item", item, "amount", amount);
+                // paid within moments to a player who is on the profile that bid
+                case OfflineEvent.OUTBID_WAITING -> messages.send(player, elsewhere ? "away.outbid-waiting" : "away.outbid", "item", item, "amount", amount);
                 case OfflineEvent.REFUND -> messages.send(player, "away.refunded", "item", item, "amount", amount);
                 case OfflineEvent.REMOVED -> {
                     messages.send(player, "away.removed", "item", item);
-                    pointedAtCollect = true;
+                    pointedAtCollect |= !elsewhere;
                 }
                 case OfflineEvent.DELETED -> messages.send(player, "away.deleted", "item", item);
                 case OfflineEvent.WON -> {
                     messages.send(player, "away.won", "item", item, "amount", amount);
-                    pointedAtCollect = true;
+                    pointedAtCollect |= !elsewhere;
                 }
                 default -> {
                     continue;                    // a type from a future version: skip
@@ -225,9 +261,10 @@ public final class OfflineEventNotifier implements Listener {
             }
             lines++;
         }
-        if (expired > 0) {
-            messages.send(player, "away.expired", "count", String.valueOf(expired));
-        }
+        expired.forEach((profile, count) -> {
+            if (profile.equals(HERE)) messages.send(player, "away.expired", "count", String.valueOf(count));
+            else messages.send(player, "away.expired-elsewhere", "count", String.valueOf(count), "profile", names.getOrDefault(profile, "?"));
+        });
         if (hidden > 0) {
             messages.send(player, "away.more", "count", String.valueOf(hidden));
         }

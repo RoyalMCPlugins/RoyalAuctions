@@ -85,7 +85,7 @@ command's tab completion and apply on restart.
 |---|---|---|
 | `royalauctions.use` | `true` | Open and browse |
 | `royalauctions.sell` | `true` | List items (checked on every way into the create menu, not only `/ah sell`) |
-| `royalauctions.limit.<n>` | — | Allow up to `<n>` active listings, overriding `max-per-player`; the highest granted wins, also over a lower `max-per-level` |
+| `royalauctions.limit.<n>` | — | Allow up to `<n>` active listings, overriding `max-per-player` (per profile with RoyalSkyblock); the highest granted wins, also over a lower `max-per-level` |
 | `royalauctions.limit.unlimited` | — | No active-listing cap |
 | `royalauctions.admin` | `op` | `/ah reload`, `/ah category`, `/ah recovery`; no listing cap |
 
@@ -435,21 +435,36 @@ The auction house works per profile:
 
 - A listing, a bid and a purchase belong to the profile the player is on when they make it. The bought or
   returned item, the sale money and a bid refund go to that profile, and can only be collected there.
-- `/ah collect` shows what this profile can collect, and tells the player what waits on their other profiles.
-- Manage Auctions and View Bids still show everything of the player's, and mark what is from another profile. A
-  player can't buy or bid on their own listings from another profile, and the listing limit is for all of them together.
+- `/ah collect`, Manage Auctions and View Bids show what belongs to this profile, and tell the player in chat what they
+  have on their other profiles.
+- `max-per-player` counts per profile. A player can't buy or bid on their own listings from another profile.
 - A leader who raises their bid pays only the difference on the profile that leads. From another profile
   they pay the whole bid, and the first one is refunded to its profile.
-- Listings, bids, items and money from before the update that added this have no profile: the player can collect
-  them on any profile that may use the auction house.
 - When a coop member leaves and RoyalSkyblock pays them out, their auctions move to the profile that is paid. If
   the coop keeps their things instead, they go to the member who claims them.
-- What is still open when a profile is deleted stays with that profile. `/ah admin unbind <player> confirm` lets
-  the player collect it, and everything else of theirs, on any profile.
-- On a network, install RoyalSkyblock on every server with the auction house: one without it doesn't know
-  profiles, and hands a player everything of theirs. Install RoyalAuctions on every server with RoyalSkyblock
-  as well, or it misses a coop member being paid out there.
-- Without RoyalSkyblock, or with one older than 2026.52.0, nothing changes: everything belongs to the player.
+- When a profile is deleted, everything on it goes with it: its running auctions are cancelled and the bidders get their
+  bids back, and the items and money that waited in `/ah collect` are gone. An auction it was leading carries on: the
+  seller still gets the bid when it ends, and nobody gets the item.
+
+Without RoyalSkyblock there is nothing to set up: everything belongs to the player.
+
+Adding RoyalSkyblock to a server that already had auctions:
+
+- RoyalSkyblock 2026.52.2 or newer is needed. With an older one the auction house stays closed and the console says why.
+- What a player has from before moves once, by itself, to their oldest own profile that is not Ironman. Until they have
+  one, it stays stored. `/ah admin old-data` lists who still has something from before.
+- On MySQL this starts five minutes after the update, and those players wait that long for the auction house. If a server
+  without RoyalSkyblock used the same database in the last 30 days, or this one ran without it for a while, nothing
+  moves by itself: use `/ah admin old-data <player>`.
+- On a network, install RoyalSkyblock and RoyalAuctions on the same servers. One without RoyalSkyblock only shows what
+  belongs to no profile, and one without RoyalAuctions misses a coop member being paid out there.
+
+Removing RoyalSkyblock again:
+
+- After a start without it the auction house stays closed, so nobody loses or gets anything by accident. Put
+  RoyalSkyblock back, or type `/ah admin skyblock-removed confirm` and restart if it is gone for good. That counts for
+  every Royal plugin on the server.
+- What was on profiles stays stored. `/ah admin unbind <player> confirm` gives a player everything they had on theirs.
 
 Payments and profile changes:
 
@@ -687,7 +702,10 @@ All need `royalauctions.admin` and work from the console.
 | `/ah admin remove <id> delete confirm` | The same, but the item is deleted. Its data is written to the server log |
 | `/ah admin remove-all <player\|*> confirm` | Takes down every listing of a player, or of everyone, returning the items |
 | `/ah admin ban [item]` / `unban <item>` / `bans` | Items nobody may list, on top of `listings.banned-items`. Shared by servers on one database |
-| `/ah admin unbind <player> confirm` | With [RoyalSkyblock profiles](#royalskyblock-profiles-and-ironman): lets a player collect the items and money of all their profiles on any profile |
+| `/ah admin unbind <player> <profile> confirm` | With [RoyalSkyblock profiles](#royalskyblock-profiles-and-ironman): moves what a player still has on profiles that are not theirs any more to the named one. Not for someone who just left a coop, whose members may still claim it |
+| `/ah admin old-data [player]` | Lists players with things from before RoyalSkyblock, or moves one player's to their profile |
+| `/ah admin skyblock-removed confirm` | RoyalSkyblock was removed for good: the auction house is per player again from the next start |
+| `/ah admin unbind <player> confirm` | After that: gives a player what they had on each of their profiles |
 
 A banned item is also refused inside a shulker box or bundle. Listings already up stay until removed.
 

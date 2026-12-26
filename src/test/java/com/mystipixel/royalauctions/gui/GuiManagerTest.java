@@ -67,6 +67,7 @@ class GuiManagerTest {
         when(rejoined.getUniqueId()).thenReturn(id); when(rejoined.isOnline()).thenReturn(true);
         AuctionService service = mock(AuctionService.class);
         when(service.allowed(any(), any())).thenReturn(true);
+        when(service.ready(any())).thenReturn(true);
         GuiManager manager = new GuiManager(null, service, null, null, null, null, null, null, null, null);
         try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
             bukkit.when(Bukkit::getServicesManager).thenReturn(mock(ServicesManager.class));
@@ -89,6 +90,7 @@ class GuiManagerTest {
         when(player.getUniqueId()).thenReturn(id);
         AuctionService service = mock(AuctionService.class);
         when(service.allowed(any(), any())).thenReturn(true);
+        when(service.ready(any())).thenReturn(true);
         AuctionMenus menus = mock(AuctionMenus.class);
         ServicesManager services = mock(ServicesManager.class);
         when(services.load(AuctionMenus.class)).thenReturn(menus);
@@ -110,6 +112,7 @@ class GuiManagerTest {
         when(player.getUniqueId()).thenReturn(id);
         AuctionService service = mock(AuctionService.class);
         when(service.allowed(any(), any())).thenReturn(true);
+        when(service.ready(any())).thenReturn(true);
         AuctionMenus menus = mock(AuctionMenus.class);
         when(menus.bids(player)).thenThrow(new IllegalStateException("broken menu"));
         ServicesManager services = mock(ServicesManager.class);
@@ -142,6 +145,7 @@ class GuiManagerTest {
         when(currencies.scale(AuctionCurrency.MONEY)).thenReturn(OptionalInt.of(2));
         AuctionService service = mock(AuctionService.class);
         when(service.allowed(any(), any())).thenReturn(true);
+        when(service.ready(any())).thenReturn(true);
         MessageManager messages = mock(MessageManager.class);
         GuiManager manager = new GuiManager(null, service, config, null, null, messages, null, currencies, null, null);
         return new QuickSell(manager, service, messages, player, item, config);

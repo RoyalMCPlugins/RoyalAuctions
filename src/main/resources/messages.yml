@@ -50,6 +50,8 @@ sell:
   category-not-allowed: "{prefix}&cThe auction house is for gear — weapons, armour, tools,
     accessories and consumables. &7Sell materials and drops on the bazaar with &f/bz&7."
   max-price: "{prefix}&cThe maximum listing price is &f{max}&c."
+  # On /ah listings when there are more on other RoyalSkyblock profiles of the player's.
+  other-profiles: "{prefix}&7You have &f{count} &7more listing(s) on your other profiles."
   too-many: "{prefix}&cYou already have the maximum of &f{max}&c active listings."
   cannot-afford-fee: "{prefix}&cYou need &f{fee}&c to cover the listing fee."
   blacklisted: "{prefix}&cThat item cannot be sold on the Auction House."
@@ -95,6 +97,10 @@ collection:
   # On /ah collect, one line for each other RoyalSkyblock profile of the player's where something waits.
   # Placeholders: {profile}, {items} (number of items), {earnings} (money).
   other-profile: "{prefix}&7On your profile &f{profile}&7: &f{items} &7item(s) and &f{earnings}&7. Switch to it to collect them."
+  # The same for things from before the server had RoyalSkyblock that were not given to a profile yet.
+  no-profile: "{prefix}&7From before there were profiles: &f{items} &7item(s) and &f{earnings}&7. They go to a profile of your own that is not Ironman; ask staff if you have one."
+  # Things from before RoyalSkyblock only go to a profile the player owns that is not Ironman.
+  old-waits: "{prefix}&eAuction items or money of yours from before there were profiles are kept for you. They go to the first profile of your own that is not Ironman."
 
 expiry:
   expired-notify: "{prefix}&e{count} &7of your listings expired and were returned to &f/ah collect&7."
@@ -127,6 +133,9 @@ bid:
   # Shown when a bid lands inside the anti-snipe window and pushes the end time back out.
   extended: "{prefix}&eAnti-snipe: the auction now ends in &f{seconds}s&e."
 
+  # On /ah bids when the player bid on more auctions from other RoyalSkyblock profiles.
+  other-profiles: "{prefix}&7You bid on &f{count} &7more auction(s) from your other profiles."
+
   outbid-already: "{prefix}&cSomeone already bid higher — try again."
   gone: "{prefix}&cThat auction is no longer available."
   you-were-outbid: "{prefix}&eYou were outbid on &f{item}&e. &f{amount} &erefunded."
@@ -141,13 +150,16 @@ away:
   sold-waiting: "{prefix} &a✔ Sold &f{item}&a for &f{amount}&a — collect your earnings in &e/ah collect&a."
   outbid: "{prefix} &c⇧ Outbid on &f{item}&c — your &f{amount}&c was refunded."
   # On a RoyalSkyblock server: the refund is paid while the player is on the profile that bid.
-  outbid-waiting: "{prefix} &c⇧ Outbid on &f{item}&c — your &f{amount}&c goes back to the profile that bid it."
+  outbid-waiting: "{prefix} &c⇧ Outbid on &f{item}&c — your &f{amount}&c goes back to that profile."
   won: "{prefix} &6★ Won &f{item}&6 for &f{amount}&6 — claim it with &e/ah collect&6."
   # Staff took an auction or listing down (/ah admin remove).
   refunded: "{prefix} &eThe auction for &f{item} &ewas taken down. Your bid of &f{amount} &ewas refunded."
   removed: "{prefix} &eStaff took down your listing of &f{item}&e. The item is in &f/ah collect&e."
   deleted: "{prefix} &cStaff took down your listing of &f{item} &cand kept the item."
   expired: "{prefix} &e{count} listing(s) expired &7— &f/ah collect&7."
+  expired-elsewhere: "{prefix} &e{count} listing(s) on your profile {profile} expired."
+  # Added to {item} when it is about another RoyalSkyblock profile than the one the player is on. No colour codes.
+  on-profile: " (profile {profile})"
   more: "{prefix} &8…and {count} more."
   # {item} for an event saved without an item name.
   unknown-item: "an item"
@@ -166,7 +178,11 @@ exchange:
   currency-unavailable: "{prefix}&cThat currency is unavailable right now. Try again later."
   # Shown when a player changes RoyalSkyblock profile while a bid, purchase, listing or claim is still going through.
   finish-first: "&cYour auction house exchange is still going through. Try again in a moment."
-  # RoyalSkyblock does not allow the auction house on the player's profile, or is not running.
+  # RoyalSkyblock is still loading the player's profile, or moving their things.
+  profile-loading: "{prefix}&eYour profile is still loading. Try again in a moment."
+  # RoyalSkyblock is off, too old or missing, so nobody can tell which profile things belong to. The console says why.
+  profile-closed: "{prefix}&cThe auction house is closed right now. Your items and money are safe. Tell staff."
+  # RoyalSkyblock does not allow the auction house on the player's profile.
   profile-blocked: "{prefix}&cYou can't use the auction house on this profile right now."
   purchased: "{prefix}&aPurchase completed. Your item is saved in &f/ah collect&a."
   # The listed item no longer reads (a corrupt row, or data from a newer server version).
@@ -210,7 +226,9 @@ admin:
     - "&e/ah admin ban [item] &7- stop an item (default: the held one) from being listed"
     - "&e/ah admin unban <item> &7- allow it again"
     - "&e/ah admin bans &7- show banned items"
-    - "&e/ah admin unbind <player> confirm &7- let them collect items and money of all their profiles on any profile"
+    - "&e/ah admin unbind <player> <profile> confirm &7- move what is left on a deleted profile to one they have"
+    - "&e/ah admin old-data [player] &7- things from before RoyalSkyblock: list players, or move one's to a profile"
+    - "&e/ah admin skyblock-removed confirm &7- RoyalSkyblock was removed for good"
   view-header: "{prefix}&f{player}&e: {count} active listing(s), {items} item(s) in the collection. Page {page}/{pages}"
   # {ends} is UTC. Clicking the line fills in the remove command.
   view-entry: "&7- &f{item} &a{price} &7{type}, {bids} bid(s), ends {ends} &8{id}"
@@ -227,8 +245,28 @@ admin:
   not-banned: "{prefix}&e{item} is not banned."
   banned-in-config: "{prefix}&e{item} is banned in config.yml (listings.banned-items); remove it there."
   bans: "{prefix}&eBanned items: &f{items}"
-  unbind-confirm: "{prefix}&eTheir auction items and money, also those of a deleted profile, could then be collected on any profile. Repeat the command with &fconfirm&e."
-  unbound: "{prefix}&aReleased {count} item(s), payment(s) and listing(s) of &f{player}&a: they can collect them on any profile now."
+  unbind-usage: "{prefix}&eUsage: &f/ah admin unbind <player> <profile> confirm&e. It moves what they have on profiles that are not theirs any more."
+  unbind-confirm: "{prefix}&eAuctions, items and money of &f{player} &eon profiles that are not theirs any more go to &f{profile}&e. If they just left a coop, its members may still claim what they left there, and would get nothing: wait for that first. Repeat the command with &fconfirm&e."
+  unbind-no-profile: "{prefix}&c{player} has no profile &f{profile}&c. Theirs are: &f{profiles}"
+  unbind-ironman: "{prefix}&c{profile} is an Ironman profile, so nothing can be moved there."
+  unbind-nothing: "{prefix}&7{player} has nothing on profiles that are not theirs any more."
+  unbound: "{prefix}&aWhat &f{player} &ahad on profiles that are gone is on &f{profile} &anow."
+  # The same command once RoyalSkyblock was removed for good.
+  unbind-confirm-removed: "{prefix}&eThis server has no profiles any more. &f/ah admin unbind {player} confirm &egives them what they had on each of theirs."
+  old-data-none: "{prefix}&7Nobody has auction items or money without a profile."
+  old-data: "{prefix}&eWithout a profile: &f{players}&e. &f/ah admin old-data <player> &emoves theirs to their oldest own profile that is not Ironman."
+  # What came of moving a player's things.
+  moving:
+    moved: "{prefix}&aThe auctions, items and money of &f{player} &awere moved."
+    nothing-there: "{prefix}&7{player} has nothing to move."
+    no-profile-for-it: "{prefix}&c{player} owns no profile that is not Ironman, so it stays stored."
+    busy: "{prefix}&eSomething of {player} is being moved or saved right now. Try again in a moment."
+    on-another-server: "{prefix}&e{player} is on another server. Try again when they are not."
+    not-now: "{prefix}&cThat needs a running RoyalSkyblock."
+    failed: "{prefix}&cThat didn't work. See the console."
+  skyblock-removed-explain: "{prefix}&eOnly if RoyalSkyblock was removed for good: &f/ah admin skyblock-removed confirm&e. From the next start on each player has one auction house again, for all Royal plugins. &f/ah admin unbind <player> confirm &ethen gives them what they had on their profiles."
+  skyblock-removed-confirmed: "{prefix}&aNoted. From the next start on the auction house is per player."
+  skyblock-removed-still-here: "{prefix}&cRoyalSkyblock is on this server, so it wasn't removed."
   bans-none: "{prefix}&7No items are banned."
   # {reason} is one of exchange.reasons, or a database error.
   failed: "{prefix}&cThat didn't work: {reason}"
@@ -330,9 +368,7 @@ gui:
   top-bidder-badge: "&a&lTOP BIDDER"
   # An auction the player won while View Bids was open.
   won-badge: "&6&lWON"
-  # Manage Auctions and View Bids: listed or bid on from another RoyalSkyblock profile of the player's.
-  other-profile: "&8From another of your profiles: item and money go there"
-  # The bid screen, when that other profile leads the auction.
+  # The bid screen and View Bids, when another RoyalSkyblock profile of the player's leads the auction.
   other-profile-leads: "&7Your other profile leads. It gets its bid back if you bid from this one."
   won: "&6You won! Claim it in &f/ah collect"
   outbid-badge: "&c&lOUTBID"

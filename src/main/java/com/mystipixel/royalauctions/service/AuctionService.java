@@ -109,11 +109,18 @@ public final class AuctionService {
 
     /** Asks other plugins (RoyalSkyblock's gamemodes) whether the player may; whoever refuses tells them why. Main thread. */
     public boolean allowed(Player player, Action action) { return allowed(player, action, null, 0); }
+    /** Whether it is known whose things the player uses now; tells them why not otherwise. Main thread. */
+    public boolean ready(Player player) {
+        String wait = profiles.wait(player.getUniqueId());
+        if (wait != null) tell(player, wait);
+        return wait == null;
+    }
     private boolean allowed(Player player, Action action, Listing listing, double amount) {
+        if (!ready(player)) return false;
         var event = new AuctionPreActionEvent(player, action, listing, amount);
         Bukkit.getPluginManager().callEvent(event);
         if (event.isCancelled()) return false;
-        // RoyalSkyblock normally cancelled the event itself; this holds while it is down or refused to
+        // RoyalSkyblock normally cancelled the event itself; this holds when it refused to gate it
         if (!profiles.blocked(player.getUniqueId(), action)) return true;
         tell(player, "exchange.profile-blocked");
         return false;
@@ -193,7 +200,7 @@ public final class AuctionService {
         }
     }
     /** Retries file receipts created before the database journal. Main thread. */
-    public void retryPayments() { legacyPayments.retryRejected(player -> profiles.payable(player, null)); }
+    public void retryPayments() { legacyPayments.retryRejected(player -> profiles.payable(player, profiles.active(player))); }
 
     public AuctionService(JavaPlugin plugin, AuctionDatabase db, VaultHook vault, Currencies currencies, PluginConfig config,
                           CategoryManager categories, com.mystipixel.royalauctions.tier.TierManager tiers,
@@ -279,6 +286,10 @@ public final class AuctionService {
     private boolean changed(UUID player, UUID profile) { return !Objects.equals(profiles.active(player), profile); }
     /** The profile the player is on, or null without profiles. */
     public UUID profile(UUID player) { return profiles.active(player); }
+    /** Whether it is known whose things the player uses now. */
+    public boolean isKnown(UUID player) { return profiles.wait(player) == null; }
+    /** Whether what belongs to {@code profile} is the player's where they are now. */
+    public boolean isOn(UUID player, UUID profile) { return profiles.reaches(player, profile); }
     private static boolean money(String currency) { return AuctionCurrency.MONEY.equals(currency); }
     /** Formats an amount in the currency. Main thread. */
     public String format(String currency, double amount) { return currencies.format(currency, amount); }
@@ -356,7 +367,7 @@ public final class AuctionService {
                         Player seller = Bukkit.getPlayer(l.sellerId());
                         if (seller != null) messages.send(seller, "bid.new-bid-seller", itemName, "amount", format(currency, amount), "bidder", name);
                         announce(new AuctionBidEvent(l.with(new BidState(ListingStatus.ACTIVE, amount, player, name, l.bidCount() + 1,
-                                reserved.operation().expiry(), profile)), player, name, amount, charge));
+                                reserved.operation().expiry(), profile)), player, name, profile, amount, charge));
                     }
                     if (Players.isCurrent(bidder)) onDone.run();
                 });
@@ -380,7 +391,7 @@ public final class AuctionService {
                     paymentResult(buyer, id, outcome, Action.BUY, currency, reserved.operation().amount(), () -> tell(buyer, "buy.cannot-afford", "price", format(currency, reserved.operation().amount())));
                     if (outcome == ExternalEffectRunner.Result.COMPLETED) {
                         Listing l = reserved.listing();
-                        sold(l, player, name, reserved.operation().amount());
+                        sold(l, player, name, profile, reserved.operation().amount());
                         if (money(currency)) econGuard.report(player, name, "buy", l.price(), false, l.sellerId(), l.sellerName(), l.displayName());
                         // after a relog, or without room, the purchase simply stays in the collection
                         if (config.instantDeliver() && Players.isCurrent(buyer) && fits(buyer, l)) {
@@ -400,10 +411,10 @@ public final class AuctionService {
         switch (o.kind()) {
             case BUY -> {
                 Listing l = db.getListing(o.listing()).orElseThrow();
-                sync(() -> sold(l, o.player(), o.playerName(), o.amount()));
+                sync(() -> sold(l, o.player(), o.playerName(), o.profile(), o.amount()));
             }
             case BID -> db.getListing(o.listing()).ifPresent(l ->
-                    sync(() -> announce(new AuctionBidEvent(l, o.player(), o.playerName(), o.amount(), o.charge()))));
+                    sync(() -> announce(new AuctionBidEvent(l, o.player(), o.playerName(), o.profile(), o.amount(), o.charge()))));
             case CREATE -> db.getListing(o.listing()).ifPresent(l -> sync(() -> announce(new AuctionListedEvent(l))));
             default -> { }
         }
@@ -412,18 +423,18 @@ public final class AuctionService {
 
     // Main thread. The tax was fixed when the sale settled; it is read back for the event. Also while shutting
     // down, which waits for it: a finished sale is announced only here.
-    private void sold(Listing l, UUID buyer, String buyerName, double price) {
+    private void sold(Listing l, UUID buyer, String buyerName, UUID profile, double price) {
         workers.async(() -> {
             double tax;
             try { tax = db.taxPaid(l.id()); }
             catch (SQLException e) { logError("reading the sale tax of " + l.id(), e); tax = 0; }
             double taken = tax;
-            sync(() -> announceSale(l, buyer, buyerName, price, taken));
+            sync(() -> announceSale(l, buyer, buyerName, profile, price, taken));
         });
     }
-    private void announceSale(Listing l, UUID buyer, String buyerName, double price, double tax) {
+    private void announceSale(Listing l, UUID buyer, String buyerName, UUID profile, double price, double tax) {
         Bukkit.getPluginManager().callEvent(new AuctionSoldEvent(l.id(), l.sellerId(), l.sellerName(), buyer, buyerName,
-                price, l.currency(), l.displayName(), l.isAuction(), tax, l));
+                price, l.currency(), l.displayName(), l.isAuction(), tax, l, profile));
         // with manual collection no payout runs at once, so the settlement queued the seller's notice
         if (config.manualEarnings()) eventReady.accept(l.sellerId());
         if (money(l.currency())) {
@@ -446,6 +457,7 @@ public final class AuctionService {
     }
 
     public void cancelListing(Player seller, Listing shown, Runnable onDone) {
+        if (!ready(seller)) { onDone.run(); return; }
         UUID player = seller.getUniqueId();
         async(() -> {
             try { transactions.cancel(shown.id(), player); sync(() -> {
@@ -457,6 +469,7 @@ public final class AuctionService {
     /** Persist the item and intent before removing anything from the live inventory. */
     public void capture(Player player, int slot, ItemStack expected, Consumer<UUID> completed) {
         UUID owner = player.getUniqueId(); String name = player.getName();
+        if (!ready(player)) { completed.accept(null); return; }
         UUID profile = profiles.active(owner);
         byte[] bytes = ItemSerialization.serialize(expected);
         Runnable finished = started(owner);
@@ -548,6 +561,7 @@ public final class AuctionService {
                               long duration, String currency, double feeMultiplier, TaxTerms tax, Consumer<Boolean> completed) {
         // callers outside this plugin may pass any value; keep it inside the configured mayor bounds
         feeMultiplier = clampFeeMultiplier(feeMultiplier, config.feeMayorMin(), config.feeMayorMax());
+        if (!ready(seller)) { completed.accept(false); return; }
         // Menus reach this too, not only /ah sell, so the permission is enforced here.
         if (!seller.hasPermission("royalauctions.sell")) {
             tell(seller, "general.no-permission"); completed.accept(false); return;
@@ -680,6 +694,8 @@ public final class AuctionService {
     // quiet: the caller sums up; only an exchange held for recovery is still reported. done runs on the main thread.
     private void deliver(Player player, UUID id, boolean quiet, Consumer<ExternalEffectRunner.Result> done) {
         UUID owner = player.getUniqueId(); String name = player.getName();
+        // unasked for, so without a word: the item simply stays in the collection
+        if (profiles.wait(owner) != null) { done.accept(ExternalEffectRunner.Result.DECLINED); return; }
         UUID profile = profiles.active(owner);
         Runnable finished = started(owner);
         async(() -> {
@@ -900,11 +916,21 @@ public final class AuctionService {
         });
     }
 
-    /** Active auctions this player has bid on, winning or outbid. */
+    /** The player's own active listings on the profile they are on. Main thread. */
+    public void loadOwnListings(UUID sellerId, Consumer<List<Listing>> callback) {
+        if (profiles.wait(sellerId) != null) { callback.accept(List.of()); return; }
+        UUID profile = profiles.active(sellerId);
+        loadSellerListings(sellerId, all -> callback.accept(
+                all.stream().filter(l -> AuctionTransactions.reaches(profile, l.sellerProfile())).toList()));
+    }
+
+    /** Active auctions this player has bid on from the profile they are on, winning or outbid. Main thread. */
     public void loadBidListings(UUID bidderId, Consumer<List<Listing>> callback) {
+        if (profiles.wait(bidderId) != null) { callback.accept(List.of()); return; }
+        UUID profile = profiles.active(bidderId);
         async(() -> {
             try {
-                List<Listing> list = db.activeListingsBidOnBy(bidderId);
+                List<Listing> list = db.activeListingsBidOnBy(bidderId, profile);
                 sync(() -> callback.accept(list));
             } catch (Exception e) {
                 logError("loading bid listings", e);
@@ -913,10 +939,13 @@ public final class AuctionService {
         });
     }
 
+    /** Counts for the profile the player is on. Main thread. */
     public void loadHubCounts(UUID player, Consumer<AuctionDatabase.HubCounts> callback) {
+        if (profiles.wait(player) != null) { callback.accept(new AuctionDatabase.HubCounts(0, 0, 0)); return; }
+        UUID profile = profiles.active(player);
         async(() -> {
             try {
-                AuctionDatabase.HubCounts counts = db.hubCounts(player);
+                AuctionDatabase.HubCounts counts = db.hubCounts(player, profile);
                 sync(() -> callback.accept(counts));
             } catch (Exception e) {
                 logError("loading hub counts", e);
@@ -927,6 +956,7 @@ public final class AuctionService {
 
     /** What the player can collect on the profile they are on. Main thread. */
     public void loadCollection(UUID ownerId, Consumer<List<CollectionItem>> callback) {
+        if (profiles.wait(ownerId) != null) { callback.accept(List.of()); return; }
         UUID profile = profiles.active(ownerId);
         async(() -> {
             try {
@@ -977,7 +1007,7 @@ public final class AuctionService {
                 if (transactions.expire(l.id())) {
                     Listing settled = db.getListing(l.id()).orElse(l);
                     if (settled.status() == ListingStatus.SOLD && settled.topBidderId() != null)
-                        sync(() -> sold(settled, settled.topBidderId(), settled.topBidderName(), settled.currentBid()));
+                        sync(() -> sold(settled, settled.topBidderId(), settled.topBidderName(), settled.bidderProfile(), settled.currentBid()));
                     eventReady.accept(settled.status() == ListingStatus.SOLD && settled.topBidderId() != null
                             ? settled.topBidderId() : settled.sellerId());
                     if (settled.status() == ListingStatus.EXPIRED) sync(() -> announce(new AuctionExpiredEvent(settled)));
@@ -988,7 +1018,7 @@ public final class AuctionService {
     }
     /** Complete safe database-only work; retry only payouts confirmed not to have moved money. */
     public void recover() { recover(null); }
-    /** {@code payable}: who may be paid now ({@link Profiles#payable()}, read on the main thread); null for everyone. */
+    /** {@code payable}: who may be paid now ({@link Profiles#payable()}, read on the main thread); null without profiles. */
     public void recover(Map<UUID, UUID> payable) {
         if (workers.closing() || !recovering.compareAndSet(false, true)) return;
         try {
@@ -1060,6 +1090,7 @@ public final class AuctionService {
 
     /** Sale earnings waiting for {@code seller} to collect (manual-earnings-collection), totalled per currency. */
     public void loadEarnings(UUID seller, Consumer<Map<String, Double>> callback) {
+        if (profiles.wait(seller) != null) { callback.accept(Map.of()); return; }
         UUID profile = profiles.active(seller);
         async(() -> {
             try {
@@ -1095,26 +1126,25 @@ public final class AuctionService {
                 profiles.names(id).thenAccept(names -> sync(() -> {
                     if (!Players.isCurrent(player)) return;
                     waiting.forEach((other, there) -> {
-                        if (names.containsKey(other)) messages.send(player, "collection.other-profile", "profile", names.get(other),
+                        if (other == null) messages.send(player, "collection.no-profile", "items", String.valueOf(there.items()),
+                                "earnings", formatTotals(there.money()));
+                        else if (names.containsKey(other)) messages.send(player, "collection.other-profile", "profile", names.get(other),
                                 "items", String.valueOf(there.items()), "earnings", formatTotals(there.money()));
                     });
                 })).exceptionally(e -> { logError("reading a player's profiles", e); return null; });
             } catch (Exception e) { logError("reading what waits on other profiles", e); }
         });
     }
-    /** A coop member was paid out: what they had on that profile is on the other one now. Main thread. */
-    public void profileMoved(UUID player, UUID from, UUID to) {
-        store("moving the auctions of " + player + " from profile " + from + " to " + to, () -> transactions.moveProfile(player, from, to));
-    }
-    /** Another member claimed what a former one left on the coop. May repeat. Main thread. */
-    public void profileClaimed(UUID former, UUID profile, Player heir) {
-        UUID id = heir.getUniqueId(); String name = heir.getName();
-        store("handing the auctions of " + former + " on profile " + profile + " to " + id, () -> transactions.moveOwner(former, profile, id, name));
-    }
-    private interface Change { void run() throws SQLException; }
-    // Also while shutting down, which waits for it: it is announced only once.
-    private void store(String what, Change change) {
-        workers.async(() -> { try { change.run(); } catch (Exception e) { logError(what + "; /ah admin unbind lets the owner collect them on any profile", e); } });
+    /** Tells the player how many listings and bids of theirs belong to other profiles than the one they are on. Main thread. */
+    public void tellOtherAuctions(Player player, boolean bids, int here) {
+        UUID id = player.getUniqueId();
+        if (profiles.active(id) == null) return;
+        async(() -> {
+            try {
+                int others = (bids ? db.countBidOnBy(id) : db.countActiveBySeller(id)) - here;
+                if (others > 0) sync(() -> tell(player, bids ? "bid.other-profiles" : "sell.other-profiles", "count", String.valueOf(others)));
+            } catch (Exception e) { logError("counting auctions on other profiles", e); }
+        });
     }
 
     /** Pay out every sale waiting for this player; {@code onDone} runs once all have finished. */
@@ -1153,12 +1183,11 @@ public final class AuctionService {
         });
     }
 
-    /** The player's own numbers for placeholders. */
-    public void loadStats(UUID player, Consumer<PlayerStats.Stats> callback) {
-        UUID profile = profiles.active(player);
+    /** The numbers of the player on {@code profile} for placeholders. */
+    public void loadStats(UUID player, UUID profile, Consumer<PlayerStats.Stats> callback) {
         async(() -> {
             try {
-                var counts = db.hubCounts(player);
+                var counts = db.hubCounts(player, profile);
                 int items = db.countCollectionItems(player, profile);
                 Map<String, Double> earnings = config.manualEarnings()
                         ? earningsByCurrency(transactions.unclaimedEarnings(player, profile)) : Map.of();
@@ -1174,7 +1203,7 @@ public final class AuctionService {
         async(() -> {
             try {
                 List<Listing> all = db.activeListingsBySeller(seller);
-                int waiting = db.countCollectionItems(seller);
+                int waiting = db.countAllCollectionItems(seller);
                 sync(() -> {
                     int pages = Math.max(1, (all.size() + ADMIN_PAGE - 1) / ADMIN_PAGE);
                     int shown = Math.min(page, pages);
@@ -1227,17 +1256,6 @@ public final class AuctionService {
                 : "the item was deleted: " + ItemSerialization.toBase64(l.itemData())));
         eventReady.accept(l.sellerId());
         return l;
-    }
-    /** Lets a player collect everything they have on any profile. */
-    public void adminUnbind(org.bukkit.command.CommandSender sender, UUID player, String name) {
-        String by = sender.getName();
-        async(() -> {
-            try {
-                int changed = transactions.unbind(player);
-                plugin.getLogger().info(by + " released " + changed + " auction item(s) and payment(s) of " + name + " (" + player + ") to any of their profiles.");
-                sync(() -> messages.send(sender, "admin.unbound", "player", name, "count", String.valueOf(changed)));
-            } catch (Exception e) { adminFailure(sender, e); }
-        });
     }
     public void adminBan(org.bukkit.command.CommandSender sender, String key) {
         String by = sender.getName();

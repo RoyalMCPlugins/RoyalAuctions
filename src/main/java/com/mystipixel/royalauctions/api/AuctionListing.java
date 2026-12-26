@@ -60,4 +60,20 @@ public interface AuctionListing {
 
     /** Id of the currency every amount of the listing is in. */
     String currency();
+
+    /**
+     * The RoyalSkyblock profile that listed it, which gets the money or the item back; null on a server without
+     * profiles.
+     */
+    default UUID sellerProfile() {
+        return null;
+    }
+
+    /**
+     * The profile that leads, which gets the item or its bid back; null without profiles or bids, and all zeros once
+     * that profile was deleted.
+     */
+    default UUID bidderProfile() {
+        return null;
+    }
 }
