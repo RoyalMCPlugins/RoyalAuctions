@@ -606,6 +606,39 @@ public final class AuctionDatabase {
         return index;
     }
 
+    /** A player as the auction house has them: their name when they last sold, bid or had something settled. */
+    public record KnownPlayer(UUID id, String name) {}
+
+    /** The newest seller called {@code name} (any case) with an active listing, from whichever server, or null. */
+    public KnownPlayer activeSellerNamed(String name) throws SQLException {
+        String sql = "SELECT seller_id,seller_name FROM ra_listings WHERE status='ACTIVE' AND LOWER(seller_name)=? ORDER BY created_at DESC LIMIT 1";
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setString(1, name.toLowerCase(Locale.ROOT));
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? new KnownPlayer(UUID.fromString(rs.getString(1)), rs.getString(2)) : null;
+            }
+        }
+    }
+
+    /** Everyone stored under {@code name} (any case) in listings, bids and operations. Reads whole tables: for staff only. */
+    public java.util.Set<UUID> playersNamed(String name) throws SQLException {
+        java.util.Set<UUID> out = new java.util.LinkedHashSet<>();
+        // Not one UNION: tables made under different database defaults can have collations that don't mix.
+        try (Connection c = dataSource.getConnection()) {
+            for (String sql : List.of("SELECT DISTINCT seller_id FROM ra_listings WHERE LOWER(seller_name)=?",
+                    "SELECT DISTINCT bidder_id FROM ra_bids WHERE LOWER(bidder_name)=?",
+                    "SELECT DISTINCT player_id FROM ra_operations WHERE LOWER(player_name)=?")) {
+                try (PreparedStatement ps = c.prepareStatement(sql)) {
+                    ps.setString(1, name.toLowerCase(Locale.ROOT));
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) out.add(UUID.fromString(rs.getString(1)));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
     public List<Listing> activeListingsBySeller(UUID sellerId) throws SQLException {
         List<Listing> out = new ArrayList<>();
         String sql = "SELECT * FROM ra_listings WHERE status='ACTIVE' AND seller_id=? ORDER BY created_at DESC";

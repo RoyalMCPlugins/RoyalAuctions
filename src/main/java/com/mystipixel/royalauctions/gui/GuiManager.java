@@ -105,6 +105,17 @@ public final class GuiManager {
         });
     }
 
+    /** For a name this server doesn't know: the seller may only have been on another server of the network. */
+    public void openSeller(Player player, String name) {
+        if (!service.ready(player)) return;
+        int ticket = ticket(player);
+        service.findSeller(name, seller -> {
+            if (!current(player, ticket)) return;
+            if (seller == null) messages.send(player, "general.no-such-seller", "player", name);
+            else openSeller(player, seller.id(), seller.name());
+        });
+    }
+
     public void openSeller(Player player, UUID sellerId, String sellerName) {
         if (!service.ready(player) || drawnElsewhere(other -> other.seller(player, sellerId, sellerName))) return;
         int ticket = ticket(player);

@@ -74,7 +74,7 @@ command's tab completion and apply on restart.
 | `/ah search <query>` | Search listings by name or enchantment, also with `seller:Name`, `min:1m` and `max:5m` |
 | `/ah listings` | Manage your own listings |
 | `/ah collect` | Claim purchases and returned items |
-| `/ah <username>` | View that player's active auctions |
+| `/ah <username>` | View that player's active auctions, also when they have only been on another server that shares the database |
 | `/ah category` | **Admin.** Inspect the held item: category, *which rule matched*, and tier |
 | `/ah reload` | **Admin.** Reload config, categories, menus, rarities |
 | `/ah recovery [page]` | **Admin.** Inspect pending exchanges and held operations |

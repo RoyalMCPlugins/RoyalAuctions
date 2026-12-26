@@ -136,8 +136,8 @@ public final class AuctionCommand implements CommandExecutor, TabCompleter {
         }
     }
 
-    // Only players this server already knows are looked up: getOfflinePlayer(String) blocks the
-    // main thread on a Mojang request for an unknown name.
+    // Players this server knows, then sellers in the database. Never getOfflinePlayer(String), which blocks
+    // the main thread on a Mojang request for an unknown name.
     private void openSellerView(Player viewer, String name) {
         Player online = Bukkit.getPlayerExact(name);
         if (online != null) {
@@ -150,7 +150,7 @@ public final class AuctionCommand implements CommandExecutor, TabCompleter {
                     offline.getName() != null ? offline.getName() : name);
             return;
         }
-        messages.send(viewer, "general.unknown-player", "player", name);
+        gui.openSeller(viewer, name);
     }
 
     private void sendHelp(Player player) {

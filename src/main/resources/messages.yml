@@ -11,7 +11,9 @@ general:
   # An amount with more decimals than its currency has (currencies have their own scale).
   whole-number: "{prefix}&cThis currency only takes whole amounts."
   too-many-decimals: "{prefix}&cUse at most &f{digits}&c decimal place(s) in this currency."
-  # /ah <player> with a name this server has never seen.
+  # /ah <player>: a name this server has never seen, with nothing listed from another server either.
+  no-such-seller: "&cNo player named &f{player}&c has played here or has anything listed."
+  # Staff commands: a name neither this server nor the auction database knows.
   unknown-player: "&cNo player named &f{player}&c has played here."
 
 # /ah help. A line that is exactly {search-help} is replaced by search.help below.
@@ -238,6 +240,9 @@ admin:
   view-entry: "&7- &f{item} &a{price} &7{type}, {bids} bid(s), ends {ends} &8{id}"
   removed: "{prefix}&aTook down &f{item} &aof &f{player}&a. The item is in their collection."
   deleted: "{prefix}&aTook down &f{item} &aof &f{player} &aand deleted the item. Its data is in the server log."
+  # A name this server has never seen but the auction database has. Names get changed and reused, so only
+  # "/ah admin view" goes on with it; everything else wants the id.
+  name-from-database: "{prefix}&f{player}&e hasn't been on this server. The auction house has the name with this id: &f{ids}&e. Check it is the right player and use the id for other commands."
   delete-confirm: "{prefix}&eThis deletes the item. Repeat the command with &fdelete confirm&e."
   remove-all-confirm: "{prefix}&eUsage: &f/ah admin remove-all <player|*> confirm&e. Items are returned and bids refunded."
   removed-all: "{prefix}&aTook down {count} listing(s). {skipped} were sold or busy meanwhile."
