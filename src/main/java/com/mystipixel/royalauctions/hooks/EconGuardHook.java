@@ -80,7 +80,8 @@ public final class EconGuardHook {
 
     /**
      * Reports a seller's payout with the item it was for, so EconGuard checks what was paid above the
-     * item's worth. Falls back to the plain money report when EconGuard is older or the item is unknown.
+     * item's worth. Sends the plain money report when EconGuard is older or the item is unknown;
+     * not when this one failed, which could store the sale twice.
      */
     public void saleIncome(UUID seller, String sellerName, String action, double amount, UUID buyer, String buyerName,
                            String itemName, ItemStack item, UUID sellerProfile, UUID buyerProfile) {
@@ -95,7 +96,7 @@ public final class EconGuardHook {
         return itemName == null || itemName.isBlank() ? text : text + " \"" + itemName + "\"";
     }
 
-    // a deleted profile is told as unknown: its id is gone
+    // GONE stands for a deleted profile whose id is no longer known
     private static String text(UUID profile) {
         return profile == null || AuctionTransactions.GONE.equals(profile) ? null : profile.toString();
     }

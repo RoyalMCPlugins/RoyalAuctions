@@ -580,6 +580,15 @@ class CurrencyExchangeTest {
                     any(), any(), any(), eq(b), eq(a));
         }
     }
+    @Test void econGuardHearsWhichProfileWasRefunded() throws Exception {
+        var profiles = onProfile(); var l = seed(ListingType.AUCTION, "money", 100);
+        service.placeBid(buyer, l, 100, () -> {});
+        Player other = player(UUID.randomUUID(), "other"); profiles.active.put(other.getUniqueId(), OnProfile.berry);
+        bukkit.when(() -> Bukkit.getOfflinePlayer(other.getUniqueId())).thenReturn(other);
+        service.placeBid(other, db.getListing(l.id()).orElseThrow(), 200, () -> {});
+        service.recover(profiles.payable());
+        verify(guard).report(eq(buyerId), any(), eq("bid-refund"), eq(100d), eq(true), any(), any(), any(), eq(OnProfile.apple), isNull());
+    }
     void owedTo(UUID profile) throws Exception {
         try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
             s.executeUpdate("UPDATE ra_operations SET profile_id='" + profile + "',updated_at=0 WHERE state='READY'");

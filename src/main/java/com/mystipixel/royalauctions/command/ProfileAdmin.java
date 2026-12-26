@@ -66,7 +66,11 @@ public final class ProfileAdmin {
 
     /** Hands out what is left on profiles that aren't the player's any more. {@code target}: a name or id, or null. */
     void unbind(CommandSender sender, UUID player, String name, String target, boolean confirmed) {
-        if (scope.isPerPlayer() || scope.skyblock().state() == Skyblock.State.ABSENT) {
+        if (!scope.isPerPlayer() && scope.skyblock().state() == Skyblock.State.ABSENT) {
+            messages.send(sender, "admin.unbind-not-confirmed");
+            return;
+        }
+        if (scope.isPerPlayer()) {
             if (target != null || !confirmed) {
                 messages.send(sender, "admin.unbind-confirm-removed", "player", name);
             } else {
