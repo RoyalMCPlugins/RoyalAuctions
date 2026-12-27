@@ -1,12 +1,14 @@
 package com.mystipixel.royalauctions;
 
 import com.mystipixel.royalauctions.api.AuctionCurrency;
+import com.mystipixel.royalauctions.category.Category;
 import com.mystipixel.royalauctions.category.CategoryManager;
 import com.mystipixel.royalauctions.command.AuctionCommand;
 import com.mystipixel.royalauctions.config.PluginConfig;
 import com.mystipixel.royalauctions.currency.Currencies;
 import com.mystipixel.royalauctions.data.AuctionDatabase;
 import com.mystipixel.royalauctions.gui.AuctionGuiListener;
+import com.mystipixel.royalauctions.gui.BrowseGui;
 import com.mystipixel.royalauctions.gui.GuiManager;
 import com.mystipixel.royalauctions.gui.TextInput;
 import com.mystipixel.royalauctions.gui.menu.MenuManager;
@@ -42,6 +44,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Collectors;
 import java.util.Objects;
 
 import com.mystipixel.royalauctions.command.ProfileAdmin;
@@ -246,6 +249,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         });
         service.profiles(profiles);
         this.menus = new MenuManager(this);
+        warnAboutHiddenCategories();
         this.textInput = new TextInput(this, messages);
         getServer().getPluginManager().registerEvents(textInput, this);
         this.guiManager = new GuiManager(this, service, config, categories, tiers, messages, vault, currencies, menus, textInput);
@@ -521,6 +525,7 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
             return problems; // /ah is not registered until then, but keep this safe to call
         }
         menus.reload();
+        warnAboutHiddenCategories();
         refreshCurrencies(null);
         loadSearchTerms();
         scheduleExpiryTask();
@@ -530,6 +535,17 @@ public final class RoyalAuctionsPlugin extends JavaPlugin {
         // Categories may have been renamed: refile listings whose category id no longer exists.
         service.repairAllCategories();
         return problems;
+    }
+
+    private void warnAboutHiddenCategories() {
+        int slots = menus.browse().slots("category-slots").size();
+        List<Category> hidden = BrowseGui.withoutButton(categories.categories(), slots);
+        if (!hidden.isEmpty()) {
+            getLogger().warning("gui/browse.yml has " + slots + " category-slots for " + categories.categories().size()
+                    + " categories, so these have no button in /ah: "
+                    + hidden.stream().map(Category::id).collect(Collectors.joining(", "))
+                    + ". Add the letter of category-slots to more places in the pattern, or remove categories.");
+        }
     }
 
     // Registry read here on the main thread; the language files are read on a worker.

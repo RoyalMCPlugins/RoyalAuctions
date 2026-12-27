@@ -235,6 +235,11 @@ public final class BrowseGui extends AuctionGui {
         return lore;
     }
 
+    /** The categories the browse menu has no slot left for, in order. */
+    public static List<Category> withoutButton(List<Category> categories, int slots) {
+        return categories.subList(Math.min(slots, categories.size()), categories.size());
+    }
+
     private void renderTabs() {
         List<Integer> catSlots = template.slots("category-slots");
         for (int i = 0; i < tabs.size() && i < catSlots.size(); i++) {
