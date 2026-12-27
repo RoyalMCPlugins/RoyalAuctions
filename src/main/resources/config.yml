@@ -1,17 +1,17 @@
 # RoyalAuctions configuration
 
-# Storage type: SQLITE (no setup, one server) or MYSQL. Several servers can share one MySQL database
-# and see the same auction house; see "Several servers, one auction house" in the README. They need
-# the same economy, the same categories/ files and clocks kept in sync.
+# Storage type: SQLITE (no setup, one server), or MYSQL or MARIADB (the same thing, filled in below under
+# mysql). Several servers can share one database and see the same auction house; see "Several servers, one
+# auction house" in the README. They need the same economy, the same categories/ files and clocks kept in sync.
 storage:
   type: SQLITE
-  # MYSQL only: how often (seconds) this server checks for notices other servers left for its players,
+  # MYSQL and MARIADB: how often (seconds) this server checks for notices other servers left for its players,
   # such as a sale or an outbid that happened there.
   refresh-seconds: 5
   # This server's name in the shared database. Leave empty to generate one (kept in server-id.txt).
   # Set it when you copy a server folder to make another server, so the two don't share a name.
   server-id: ""
-  # Only used when type: MYSQL
+  # Only used when type: MYSQL or MARIADB
   mysql:
     host: localhost
     port: 3306
