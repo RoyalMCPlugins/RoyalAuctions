@@ -103,7 +103,7 @@ public interface AuctionHouse {
         return 0;
     }
 
-    /** Active listings the player may hold, negative when unlimited. */
+    /** Active listings the player may hold on one profile, negative when unlimited. */
     int listingLimit(Player seller);
 
     /** The lowest bid the auction accepts now. */
@@ -145,8 +145,17 @@ public interface AuctionHouse {
     /** The listing as stored now; empty once it is no longer active (sold, withdrawn, expired). */
     void listing(UUID id, Consumer<Optional<AuctionListing>> result);
 
-    /** A seller's active listings. */
+    /** A seller's active listings, on every profile of theirs. */
     void sellerListings(UUID seller, Consumer<List<AuctionListing>> result);
+
+    /**
+     * The player's own active listings on the RoyalSkyblock profile they are on, or all of them on a server without
+     * profiles. Like {@link #bidListings}, {@link #claims}, {@link #earnings} and {@link #counts}, which answer for that
+     * profile too, it finds nothing while the profile is loading or the player is offline on a server with profiles.
+     */
+    default void ownListings(Player seller, Consumer<List<AuctionListing>> result) {
+        sellerListings(seller.getUniqueId(), result);
+    }
 
     /** Active auctions the player bid on. */
     void bidListings(UUID bidder, Consumer<List<AuctionListing>> result);

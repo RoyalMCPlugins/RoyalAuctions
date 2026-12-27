@@ -127,7 +127,7 @@ class CurrencyExchangeTest {
         assertEquals(List.of("withdraw " + buyerId + " 15.0", "deposit " + sellerId + " 15.0"), tokens.calls);
         assertTrue(db.transactions().pending(50).isEmpty());
         noMoney();
-        verify(guard, never()).report(any(), any(), any(), anyDouble(), anyBoolean(), any(), any(), any());
+        verify(guard, never()).report(any(), any(), any(), anyDouble(), anyBoolean(), any(), any(), any(), any(), any());
     }
 
     List<AuctionSoldEvent> sales() {
@@ -143,8 +143,8 @@ class CurrencyExchangeTest {
         assertEquals(1.0, sales().getFirst().tax()); assertEquals(99.99, sales().getFirst().price());
         sql("UPDATE ra_operations SET updated_at=0 WHERE state='READY'"); service.recover();
         verify(vault).deposit(seller, 98.99);
-        verify(guard).saleIncome(eq(sellerId), eq("seller"), eq("sale"), eq(99.99), eq(buyerId), any(), any(), any());
-        verify(guard).report(sellerId, "seller", "sale-tax", 1.0, false, null, null, "test item");
+        verify(guard).saleIncome(eq(sellerId), eq("seller"), eq("sale"), eq(99.99), eq(buyerId), any(), any(), any(), any(), any());
+        verify(guard).report(sellerId, "seller", "sale-tax", 1.0, false, null, null, "test item", null, null);
     }
 
     @Test void anAuctionIsTaxedOnItsWinningBid() throws Exception {
@@ -158,8 +158,8 @@ class CurrencyExchangeTest {
     @Test void aTaxAsHighAsThePriceLeavesNoPayoutButIsStillReported() throws Exception {
         service.purchase(buyer, seed(ListingType.BIN, "money", 5, new TaxTerms(0, 20, 1, 2)), () -> {});
         assertTrue(db.transactions().pending(50).isEmpty());
-        verify(guard).saleIncome(eq(sellerId), eq("seller"), eq("sale"), eq(5.0), eq(buyerId), any(), any(), any());
-        verify(guard).report(sellerId, "seller", "sale-tax", 5.0, false, null, null, "test item");
+        verify(guard).saleIncome(eq(sellerId), eq("seller"), eq("sale"), eq(5.0), eq(buyerId), any(), any(), any(), any(), any());
+        verify(guard).report(sellerId, "seller", "sale-tax", 5.0, false, null, null, "test item", null, null);
     }
 
     @Test void taxTermsFollowTheConfigAndTheMayorWithinBounds() {
@@ -213,6 +213,23 @@ class CurrencyExchangeTest {
         assertEquals(List.of(l.id()), sales().stream().map(AuctionSoldEvent::listingId).toList());
     }
 
+    @Test void aNameOnlyTheDatabaseHasIsForLookingOnly() throws Exception {
+        var console = mock(org.bukkit.command.ConsoleCommandSender.class);
+        List<UUID> found = new ArrayList<>();
+        Listing l = seed(ListingType.BIN, "tokens", 15);
+        service.adminFind(console, l.sellerName().toUpperCase(java.util.Locale.ROOT), found::add);
+        assertEquals(List.of(l.sellerId()), found);
+        service.adminFind(console, l.sellerName(), null);
+        verify(messages).send(console, "admin.name-from-database", "player", l.sellerName(), "ids", l.sellerId().toString());
+        sql("INSERT INTO ra_bids(listing_id,bidder_id,bidder_name,amount,created_at) VALUES ('" + l.id() + "','"
+                + UUID.randomUUID() + "','" + l.sellerName() + "',5,1)");
+        service.adminFind(console, l.sellerName(), found::add);
+        service.adminFind(console, "nobody", found::add);
+        assertEquals(1, found.size());
+        verify(messages).send(eq(console), eq("admin.name-from-database"), eq("player"), eq(l.sellerName()), eq("ids"), contains(", "));
+        verify(messages).send(console, "general.unknown-player", "player", "nobody");
+    }
+
     @Test void slowCurrencyHoldsTheExchangeUntilItAnswers() throws Exception {
         var answer = new CompletableFuture<Boolean>(); tokens.answers.add(answer);
         Listing l = seed(ListingType.BIN, "tokens", 15);
@@ -222,7 +239,7 @@ class CurrencyExchangeTest {
         assertEquals(ListingStatus.ACTIVE, db.getListing(l.id()).orElseThrow().status()); assertTrue(done.isEmpty());
         answer.complete(true);
         assertEquals(ListingStatus.SOLD, db.getListing(l.id()).orElseThrow().status());
-        assertEquals(1, db.collectionItems(buyerId).size()); assertEquals(List.of("reopen"), done);
+        assertEquals(1, db.collectionItems(buyerId, null).size()); assertEquals(List.of("reopen"), done);
     }
 
     @Test void currencyRefusingTheDebitDeclinesTheBid() throws Exception {
@@ -305,7 +322,7 @@ class CurrencyExchangeTest {
         assertEquals(List.of("deposit " + sellerId + " 15.0", "deposit " + sellerId + " 30.0"),
                 tokens.calls.stream().filter(c -> c.startsWith("deposit")).toList());
         verify(messages).send(eq(seller), eq("collection.earnings-claimed"), any(net.kyori.adventure.text.Component.class), eq("amount"), eq("15 tokens"));
-        assertTrue(db.transactions().unclaimedEarnings(sellerId).isEmpty());
+        assertTrue(db.transactions().unclaimedEarnings(sellerId, null).isEmpty());
     }
 
     String currenciesFormatted(Map<String, Double> totals) {
@@ -425,7 +442,7 @@ class CurrencyExchangeTest {
         service.purchase(buyer, l, () -> {});
         assertEquals(ListingStatus.SOLD, db.getListing(l.id()).orElseThrow().status());
         verify(messages, never()).send(buyer, "exchange.restricted-self", new String[0]);
-        verify(guard, never()).report(any(), any(), any(), anyDouble(), anyBoolean(), any(), any(), any());
+        verify(guard, never()).report(any(), any(), any(), anyDouble(), anyBoolean(), any(), any(), any(), any(), any());
     }
 
     <E> List<E> fired(Class<E> type) {
@@ -444,7 +461,7 @@ class CurrencyExchangeTest {
         verify(vault).withdraw(buyer, 100); verify(vault).withdraw(buyer, 50.25);
         verify(vault, never()).deposit(any(), anyDouble());
         assertTrue(db.transactions().pending(50).isEmpty());
-        verify(guard).report(buyerId, "buyer", "bid", 50.25, false, sellerId, "seller", "test item");
+        verify(guard).report(buyerId, "buyer", "bid", 50.25, false, sellerId, "seller", "test item", null, null);
         assertEquals(List.of(100d, 150.25), fired(com.mystipixel.royalauctions.api.AuctionBidEvent.class).stream().map(e -> e.amount()).toList());
         assertEquals(List.of(100d, 50.25), fired(com.mystipixel.royalauctions.api.AuctionBidEvent.class).stream().map(e -> e.paid()).toList());
     }
@@ -476,6 +493,8 @@ class CurrencyExchangeTest {
     // Everyone may do everything; who is on which profile is up to the test.
     static final class OnProfile implements Profiles {
         final Map<UUID, UUID> active = new HashMap<>();
+        String wait;
+        @Override public String wait(UUID player) { return wait; }
         @Override public boolean blocked(UUID player, com.mystipixel.royalauctions.api.AuctionPreActionEvent.Action action) { return false; }
         @Override public UUID active(UUID player) { return active.get(player); }
         @Override public Map<UUID, UUID> payable() { return new HashMap<>(active); }
@@ -507,10 +526,8 @@ class CurrencyExchangeTest {
     @Test void aPaymentRefusesAProfileThatIsNotOwed() throws Exception {
         var profiles = onProfile(); var bin = seed(ListingType.BIN, "tokens", 100);
         service.purchase(buyer, bin, () -> {});
-        try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
-            s.executeUpdate("UPDATE ra_operations SET profile_id='" + OnProfile.berry + "',updated_at=0 WHERE state='READY'");
-        }
-        service.recover(null); // as if they changed profile after the list was read
+        owedTo(OnProfile.berry);
+        service.recover(Map.of(sellerId, OnProfile.berry)); // as if they changed profile after the list was read
         assertTrue(tokens.calls.stream().noneMatch(c -> c.startsWith("deposit")));
         assertEquals(AuctionTransactions.State.READY, db.transactions().pending(50).getFirst().state());
     }
@@ -533,15 +550,75 @@ class CurrencyExchangeTest {
         when(moving.active(buyerId)).thenReturn(OnProfile.apple, OnProfile.berry);
         service.purchase(buyer, bin, () -> {});
         assertTrue(tokens.calls.isEmpty()); assertTrue(db.getListing(bin.id()).orElseThrow().isOpen());
-        assertTrue(db.collectionItems(buyerId).isEmpty());
+        assertTrue(db.collectionItems(buyerId, OnProfile.apple).isEmpty()); assertTrue(db.collectionItems(buyerId, OnProfile.berry).isEmpty());
     }
     @Test void aPayoutUnderWayHoldsAProfileChange() throws Exception {
         var profiles = onProfile(); service.purchase(buyer, seed(ListingType.BIN, "tokens", 100), () -> {});
+        owedTo(OnProfile.apple);
         var answer = new CompletableFuture<Boolean>(); tokens.answers.add(answer);
         service.recover(profiles.payable());
         assertTrue(service.busy(sellerId));
         answer.complete(true);
         assertFalse(service.busy(sellerId));
+    }
+    @Test void nothingIsShownOrDoneWhileTheProfileIsNotKnown() throws Exception {
+        var profiles = onProfile(); var bin = seed(ListingType.BIN, "tokens", 100);
+        profiles.wait = "exchange.profile-loading";
+        assertFalse(service.ready(buyer));
+        service.purchase(buyer, bin, () -> {});
+        assertTrue(tokens.calls.isEmpty()); assertTrue(db.getListing(bin.id()).orElseThrow().isOpen());
+        verify(messages, times(2)).send((org.bukkit.command.CommandSender) buyer, "exchange.profile-loading", new String[0]);
+        List<Object> shown = new ArrayList<>();
+        service.loadCollection(buyerId, shown::addAll); service.loadBidListings(buyerId, shown::addAll);
+        assertTrue(shown.isEmpty()); assertFalse(service.isOn(buyerId, null));
+    }
+    @Test void econGuardHearsWhichProfilesTookPart() throws Exception {
+        var profiles = onProfile(); profiles.active.put(sellerId, OnProfile.berry);
+        UUID a = OnProfile.apple, b = OnProfile.berry;
+        for (ListingType type : ListingType.values()) {
+            var l = seed(type, "money", 100);
+            try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
+                s.executeUpdate("UPDATE ra_listings SET seller_profile='" + b + "'");
+            }
+            if (type == ListingType.BIN) {
+                service.purchase(buyer, db.getListing(l.id()).orElseThrow(), () -> {});
+                verify(guard).report(buyerId, "buyer", "buy", 100, false, sellerId, "seller", "test item", a, b);
+            } else {
+                service.placeBid(buyer, db.getListing(l.id()).orElseThrow(), 100, () -> {});
+                verify(guard).report(buyerId, "buyer", "bid", 100, false, sellerId, "seller", "test item", a, b);
+                try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
+                    s.executeUpdate("UPDATE ra_listings SET expires_at=0 WHERE id='" + l.id() + "'");
+                }
+                assertTrue(db.transactions().expire(l.id()));
+            }
+            assertEquals(a, db.transactions().paymentContext(l.id()).buyerProfile());
+            service.recover(profiles.payable());
+            verify(guard).saleIncome(eq(sellerId), eq("seller"), eq(type == ListingType.BIN ? "sale" : "auction-sale"), eq(100d), eq(buyerId),
+                    any(), any(), any(), eq(b), eq(a));
+        }
+    }
+    @Test void theSellerHearsOfASaleWhileOnAnotherProfile() throws Exception {
+        onProfile(); var l = seed(ListingType.BIN, "tokens", 100);
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
+            s.executeUpdate("UPDATE ra_listings SET seller_profile='" + OnProfile.berry + "'");
+        }
+        List<UUID> told = new ArrayList<>(); service.eventNotifier(told::add);
+        service.purchase(buyer, db.getListing(l.id()).orElseThrow(), () -> {});
+        assertEquals(List.of(sellerId), told); assertTrue(tokens.calls.stream().noneMatch(c -> c.startsWith("deposit")));
+    }
+    @Test void econGuardHearsWhichProfileWasRefunded() throws Exception {
+        var profiles = onProfile(); var l = seed(ListingType.AUCTION, "money", 100);
+        service.placeBid(buyer, l, 100, () -> {});
+        Player other = player(UUID.randomUUID(), "other"); profiles.active.put(other.getUniqueId(), OnProfile.berry);
+        bukkit.when(() -> Bukkit.getOfflinePlayer(other.getUniqueId())).thenReturn(other);
+        service.placeBid(other, db.getListing(l.id()).orElseThrow(), 200, () -> {});
+        service.recover(profiles.payable());
+        verify(guard).report(eq(buyerId), any(), eq("bid-refund"), eq(100d), eq(true), any(), any(), any(), eq(OnProfile.apple), isNull());
+    }
+    void owedTo(UUID profile) throws Exception {
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
+            s.executeUpdate("UPDATE ra_operations SET profile_id='" + profile + "',updated_at=0 WHERE state='READY'");
+        }
     }
     void due() throws Exception {
         try (var c = DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {

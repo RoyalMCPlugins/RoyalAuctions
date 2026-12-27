@@ -27,6 +27,7 @@ public final class AuctionSoldEvent extends Event {
     private final boolean auction;
     private final double tax;
     private final AuctionListing listing;
+    private final UUID buyerProfile;
 
     public AuctionSoldEvent(UUID listingId, UUID sellerId, String sellerName, UUID buyerId, String buyerName,
                             double price, String currency, String itemName, boolean auction) {
@@ -40,10 +41,16 @@ public final class AuctionSoldEvent extends Event {
 
     public AuctionSoldEvent(UUID listingId, UUID sellerId, String sellerName, UUID buyerId, String buyerName,
                             double price, String currency, String itemName, boolean auction, double tax, AuctionListing listing) {
+        this(listingId, sellerId, sellerName, buyerId, buyerName, price, currency, itemName, auction, tax, listing, null);
+    }
+
+    public AuctionSoldEvent(UUID listingId, UUID sellerId, String sellerName, UUID buyerId, String buyerName,
+                            double price, String currency, String itemName, boolean auction, double tax, AuctionListing listing,
+                            UUID buyerProfile) {
         this.listingId = listingId; this.sellerId = sellerId; this.sellerName = sellerName;
         this.buyerId = buyerId; this.buyerName = buyerName; this.price = price;
         this.currency = currency; this.itemName = itemName; this.auction = auction; this.tax = tax;
-        this.listing = listing;
+        this.listing = listing; this.buyerProfile = buyerProfile;
     }
 
     public UUID listingId() { return listingId; }
@@ -63,6 +70,10 @@ public final class AuctionSoldEvent extends Event {
     public double tax() { return tax; }
     /** The listing sold, with its item; null in an event another plugin made. */
     public AuctionListing listing() { return listing; }
+    /** The RoyalSkyblock profile that sold it and gets the money; null without profiles. */
+    public UUID sellerProfile() { return listing == null ? null : listing.sellerProfile(); }
+    /** The profile that bought it and gets the item; null without profiles, all zeros when it was deleted meanwhile. */
+    public UUID buyerProfile() { return buyerProfile; }
 
     @Override
     public @NotNull HandlerList getHandlers() { return HANDLERS; }

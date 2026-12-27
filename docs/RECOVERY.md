@@ -130,7 +130,10 @@ follow [the legacy receipt procedure](payment-recovery.md). Back up both journal
   Raising a bid adds `ra_operations.raise_paid`, price hints add `ra_listings.price_key` and `quantity`
   (schema 7); bids placed before that keep their full refund.
   RoyalSkyblock profiles add `seller_profile` and `bidder_profile` to `ra_listings` and `profile_id` to
-  `ra_collection` and `ra_operations` (schema 8). NULL, as in every older row, means the player on any profile.
+  `ra_collection` and `ra_operations` (schema 8), and to `ra_bids` and `ra_events` (schema 9).
+  NULL means no profile: a server without RoyalSkyblock, or a row from before it, which moves to a profile when
+  RoyalSkyblock is added. `00000000-0000-0000-0000-000000000000` stands for a deleted profile, whose leading bids still
+  count but whose items and refunds go to nobody. `ra_profile_*` tables keep track of moves between profiles.
   SQLite uses WAL and `synchronous=FULL`. MySQL auction tables must use InnoDB; startup refuses
   nontransactional tables instead of pretending rollback is safe.
 - Existing unresolved damage from an older version cannot be inferred or backfilled without an

@@ -20,14 +20,21 @@ public final class CollectionItem implements AuctionClaim {
     private final Reason reason;
     private final long createdAt;
 
+    private final UUID profile;
+
     private transient ItemStack cachedItem;
 
     public CollectionItem(UUID id, UUID ownerId, byte[] itemData, Reason reason, long createdAt) {
+        this(id, ownerId, itemData, reason, createdAt, null);
+    }
+
+    public CollectionItem(UUID id, UUID ownerId, byte[] itemData, Reason reason, long createdAt, UUID profile) {
         this.id = id;
         this.ownerId = ownerId;
         this.itemData = itemData;
         this.reason = reason;
         this.createdAt = createdAt;
+        this.profile = profile;
     }
 
     public UUID id() {
@@ -48,6 +55,11 @@ public final class CollectionItem implements AuctionClaim {
 
     public long createdAt() {
         return createdAt;
+    }
+
+    @Override
+    public UUID profile() {
+        return profile;
     }
 
     @Override

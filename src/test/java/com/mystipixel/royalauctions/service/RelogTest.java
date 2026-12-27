@@ -105,7 +105,7 @@ class RelogTest {
         service.capture(held, 4, item, done::add);
         assertNotNull(done.get(0));
         verify(held.getInventory()).setItem(4, null);
-        assertEquals(1, db.collectionItems(id).size());
+        assertEquals(1, db.collectionItems(id, null).size());
     }
 
     @Test void captureAfterRelogLeavesTheItemAndStoresNothing() throws Exception {
@@ -116,7 +116,7 @@ class RelogTest {
         assertEquals(Collections.singletonList(null), done);
         verify(held.getInventory(), never()).setItem(anyInt(), any());
         verify(held, never()).saveData();
-        assertTrue(db.collectionItems(id).isEmpty(), "the rejoined player still has the item, so a stored copy would be a duplicate");
+        assertTrue(db.collectionItems(id, null).isEmpty(), "the rejoined player still has the item, so a stored copy would be a duplicate");
     }
 
     @Test void claimGivesTheItemToTheCurrentPlayer() throws Exception {
@@ -124,7 +124,7 @@ class RelogTest {
         List<String> done = new ArrayList<>();
         service.claimById(held, collection, () -> done.add("reopen"));
         verify(held.getInventory()).addItem(item);
-        assertTrue(db.collectionItems(id).isEmpty());
+        assertTrue(db.collectionItems(id, null).isEmpty());
         assertEquals(List.of("reopen"), done);
     }
 
@@ -135,7 +135,7 @@ class RelogTest {
         service.claimById(held, collection, () -> done.add("reopen"));
         verify(held.getInventory(), never()).addItem(any(ItemStack[].class));
         verify(rejoined.getInventory(), never()).addItem(any(ItemStack[].class));
-        assertEquals(1, db.collectionItems(id).size());
+        assertEquals(1, db.collectionItems(id, null).size());
         assertTrue(done.isEmpty(), "no menu is reopened for the old session");
         assertTrue(db.transactions().pending(50).isEmpty(), "the declined claim is closed cleanly, not held for recovery");
     }
@@ -148,7 +148,7 @@ class RelogTest {
         service.purchase(held, listing, () -> done.add("reopen"));
         verify(vault).withdraw(rejoined, 50);
         verify(held.getInventory(), never()).addItem(any(ItemStack[].class));
-        assertEquals(1, db.collectionItems(id).size());
+        assertEquals(1, db.collectionItems(id, null).size());
         assertTrue(done.isEmpty());
     }
 
@@ -168,7 +168,7 @@ class RelogTest {
         List<String> done = new ArrayList<>();
         service.cancelListing(seller, listed(ListingType.BIN), () -> done.add("reopen"));
         assertTrue(done.isEmpty());
-        assertEquals(1, db.collectionItems(sellerId).size());
+        assertEquals(1, db.collectionItems(sellerId, null).size());
     }
 
     @Test void aCapturedItemOnlyCountsOnceTheInventoryIsSaved() throws Exception {
@@ -192,7 +192,7 @@ class RelogTest {
         assertEquals(1, db.transactions().pending(50).size());
         service.finishSaves();
         assertTrue(db.transactions().pending(50).isEmpty());
-        assertTrue(db.collectionItems(id).isEmpty());
+        assertTrue(db.collectionItems(id, null).isEmpty());
     }
 
     // an Ironman profile, which may do nothing here
@@ -212,28 +212,32 @@ class RelogTest {
         service.claimEarnings(held, () -> done.add("earnings"));
         assertEquals(List.of("buy", "bid", "claim", "earnings"), done);
         verify(vault, never()).withdraw(any(), anyDouble());
-        assertEquals(1, db.collectionItems(id).size());
+        assertEquals(1, db.collectionItems(id, null).size());
         assertFalse(service.busy(id));
     }
 
-    private static Map<UUID, UUID> on(UUID player) { Map<UUID, UUID> online = new HashMap<>(); online.put(player, null); return online; }
+    private void sql(String sql) throws Exception {
+        try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) { s.executeUpdate(sql); }
+    }
 
     @Test void moneyWaitsUntilTheSellerIsOnAProfileThatMayHaveIt() throws Exception {
         when(vault.deposit(any(), anyDouble())).thenReturn(true);
+        UUID profile = UUID.randomUUID();
         service.purchase(held, listed(ListingType.BIN), () -> {});
+        sql("UPDATE ra_operations SET profile_id='" + profile + "',updated_at=0 WHERE state='READY'");
+        service.recover(null);
         service.recover(Map.of());
-        service.recover(on(id));
+        service.recover(Map.of(id, profile));
+        service.recover(Map.of(sellerId, UUID.randomUUID()));
         verify(vault, never()).deposit(any(), anyDouble());
         // they changed profile between the check and the payment
         Profiles blocked = mock(Profiles.class);
         service.profiles(blocked);
-        service.recover(on(sellerId));
+        service.recover(Map.of(sellerId, profile));
         verify(vault, never()).deposit(any(), anyDouble());
-        when(blocked.payable(sellerId, null)).thenReturn(true);
-        try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + folder.resolve("auctions.db")); var s = c.createStatement()) {
-            s.executeUpdate("UPDATE ra_operations SET updated_at=0 WHERE state='READY'");
-        }
-        service.recover(on(sellerId));
+        when(blocked.payable(sellerId, profile)).thenReturn(true);
+        sql("UPDATE ra_operations SET updated_at=0 WHERE state='READY'");
+        service.recover(Map.of(sellerId, profile));
         verify(vault).deposit(any(), eq(50.0));
     }
 
@@ -244,7 +248,7 @@ class RelogTest {
         service.profiles(blocked);
         service.deliver(held, collection, () -> {});
         verify(held.getInventory(), never()).addItem(any(ItemStack[].class));
-        assertEquals(1, db.collectionItems(id).size());
+        assertEquals(1, db.collectionItems(id, null).size());
     }
 
     @Test void collectAllTakesWhatFitsAndKeepsTheRest() throws Exception {
@@ -256,7 +260,7 @@ class RelogTest {
         });
         List<String> done = new ArrayList<>();
         service.claimAll(held, () -> done.add("reopen"));
-        assertEquals(1, db.collectionItems(id).size());
+        assertEquals(1, db.collectionItems(id, null).size());
         assertEquals(List.of("reopen"), done);
         assertFalse(service.busy(id));
     }
@@ -268,7 +272,7 @@ class RelogTest {
         when(held.getInventory().removeItem(any(ItemStack[].class))).thenReturn(new HashMap<>());
         service.claimById(held, collection, () -> {});
         verify(held.getInventory()).removeItem(item);
-        assertEquals(1, db.collectionItems(id).size());
+        assertEquals(1, db.collectionItems(id, null).size());
         assertTrue(db.transactions().pending(50).isEmpty());
         assertFalse(service.busy(id));
     }
@@ -285,19 +289,21 @@ class RelogTest {
         service.capture(held, 4, item, done::add);
         verify(held.getInventory()).setItem(4, item);
         assertEquals(Collections.singletonList(null), done);
-        assertTrue(db.collectionItems(id).isEmpty());
+        assertTrue(db.collectionItems(id, null).isEmpty());
         assertTrue(db.transactions().pending(50).isEmpty());
     }
     // The save fails once the player was moved to another profile: that inventory isn't touched, staff decide.
-    private void onAnotherProfileWhenTheSaveFails() {
+    private UUID onAnotherProfileWhenTheSaveFails() {
         UUID apple = UUID.randomUUID(), berry = UUID.randomUUID(); UUID[] active = {apple};
         Profiles profiles = mock(Profiles.class); service.profiles(profiles);
         when(profiles.active(id)).thenAnswer(i -> active[0]);
         service.saver(player -> { active[0] = berry; return java.util.concurrent.CompletableFuture.completedFuture(false); });
+        return apple;
     }
     @Test void aFailedSaveNeverTakesAClaimBackFromAnotherProfile() throws Exception {
-        onAnotherProfileWhenTheSaveFails();
-        service.claimById(held, stored(id), () -> {});
+        UUID profile = onAnotherProfileWhenTheSaveFails(), item = stored(id);
+        sql("UPDATE ra_collection SET profile_id='" + profile + "'");
+        service.claimById(held, item, () -> {});
         verify(held.getInventory(), never()).removeItem(any(ItemStack[].class));
         assertEquals(AuctionTransactions.State.APPLYING, db.transactions().pending(50).getFirst().state());
     }
@@ -363,6 +369,6 @@ class RelogTest {
         });
         service.claimById(held, collection, () -> {});
         assertEquals(List.of(64), removed);
-        assertEquals(1, db.collectionItems(id).size());
+        assertEquals(1, db.collectionItems(id, null).size());
     }
 }

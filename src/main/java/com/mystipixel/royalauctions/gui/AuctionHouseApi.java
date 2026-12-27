@@ -174,6 +174,11 @@ public final class AuctionHouseApi implements AuctionHouse {
     }
 
     @Override
+    public void ownListings(Player seller, Consumer<List<AuctionListing>> result) {
+        menus.service().loadOwnListings(seller.getUniqueId(), found -> result.accept(List.copyOf(found)));
+    }
+
+    @Override
     public void bidListings(UUID bidder, Consumer<List<AuctionListing>> result) {
         menus.service().loadBidListings(bidder, found -> result.accept(List.copyOf(found)));
     }

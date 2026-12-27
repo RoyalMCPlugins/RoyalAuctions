@@ -124,8 +124,7 @@ public final class BidGui extends AuctionGui {
             if (!listing.isOpen()) {
                 lore.add("");
                 lore.add(manager.t("listing-ended"));
-            } else if (listing.hasBids() && listing.topBidderId().equals(player.getUniqueId())
-                    && manager.onOtherProfile(player, listing.bidderProfile())) {
+            } else if (manager.otherProfileLeads(player, listing)) {
                 lore.add("");
                 lore.add(manager.t("other-profile-leads"));
             } else if (manager.service().bidCharge(listing, player.getUniqueId(), minBid) < minBid) {

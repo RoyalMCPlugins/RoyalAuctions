@@ -100,9 +100,6 @@ public final class ListingsGui extends AuctionGui {
         }
         lore.add(manager.t("ends-in", "time", manager.endsIn(listing)));
         lore.add("");
-        if (manager.onOtherProfile(player, listing.sellerProfile())) {
-            lore.add(manager.t("other-profile"));
-        }
         lore.add(manager.t(listing.status() != ListingStatus.ACTIVE ? "listing-ended" : listing.hasBids() ? "cannot-cancel" : "right-click-cancel"));
         return GuiUtil.appendLore(manager.listingItem(listing), lore);
     }

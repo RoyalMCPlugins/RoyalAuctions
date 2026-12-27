@@ -12,6 +12,7 @@ import org.bukkit.plugin.ServicesManager;
 import com.mystipixel.royalauctions.api.AuctionCurrency;
 import com.mystipixel.royalauctions.config.PluginConfig;
 import com.mystipixel.royalauctions.currency.Currencies;
+import com.mystipixel.royalauctions.data.AuctionDatabase;
 import com.mystipixel.royalauctions.data.Listing;
 import com.mystipixel.royalauctions.data.ListingType;
 import com.mystipixel.royalauctions.message.MessageManager;
@@ -67,6 +68,7 @@ class GuiManagerTest {
         when(rejoined.getUniqueId()).thenReturn(id); when(rejoined.isOnline()).thenReturn(true);
         AuctionService service = mock(AuctionService.class);
         when(service.allowed(any(), any())).thenReturn(true);
+        when(service.ready(any())).thenReturn(true);
         GuiManager manager = new GuiManager(null, service, null, null, null, null, null, null, null, null);
         try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
             bukkit.when(Bukkit::getServicesManager).thenReturn(mock(ServicesManager.class));
@@ -82,6 +84,35 @@ class GuiManagerTest {
         verify(held, never()).openInventory(any(org.bukkit.inventory.Inventory.class));
     }
 
+    @SuppressWarnings("unchecked")
+    @Test void aSellerFromAnotherServerIsLookedUpInTheDatabase() {
+        UUID id = UUID.randomUUID(), sellerId = UUID.randomUUID();
+        Player player = mock(Player.class);
+        when(player.getUniqueId()).thenReturn(id); when(player.isOnline()).thenReturn(true);
+        AuctionService service = mock(AuctionService.class);
+        when(service.ready(any())).thenReturn(true);
+        MessageManager messages = mock(MessageManager.class);
+        GuiManager manager = new GuiManager(null, service, null, null, null, messages, null, null, null, null);
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(Bukkit::getServicesManager).thenReturn(mock(ServicesManager.class));
+            bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(player);
+            ArgumentCaptor<Consumer<AuctionDatabase.KnownPlayer>> found = ArgumentCaptor.forClass(Consumer.class);
+            manager.openSeller(player, "qta");
+            manager.openSeller(player, "nobody");
+            manager.openSeller(player, "qta");
+            verify(service, times(3)).findSeller(any(), found.capture());
+            var seller = new AuctionDatabase.KnownPlayer(sellerId, "QtA");
+            found.getAllValues().get(0).accept(seller);
+            verify(service, never()).loadSellerListings(any(), any());
+            found.getAllValues().get(2).accept(seller);
+            verify(service).loadSellerListings(eq(sellerId), any());
+            manager.openSeller(player, "nobody");
+            verify(service, times(4)).findSeller(any(), found.capture());
+            found.getValue().accept(null);
+            verify(messages).send(player, "general.no-such-seller", "player", "nobody");
+        }
+    }
+
     // Another plugin's menus (AuctionMenus) replace a chest menu only when they accept the player.
     @Test void anotherPluginsMenusOpenInsteadWhenTheyAccept() {
         UUID id = UUID.randomUUID();
@@ -89,6 +120,7 @@ class GuiManagerTest {
         when(player.getUniqueId()).thenReturn(id);
         AuctionService service = mock(AuctionService.class);
         when(service.allowed(any(), any())).thenReturn(true);
+        when(service.ready(any())).thenReturn(true);
         AuctionMenus menus = mock(AuctionMenus.class);
         ServicesManager services = mock(ServicesManager.class);
         when(services.load(AuctionMenus.class)).thenReturn(menus);
@@ -110,6 +142,7 @@ class GuiManagerTest {
         when(player.getUniqueId()).thenReturn(id);
         AuctionService service = mock(AuctionService.class);
         when(service.allowed(any(), any())).thenReturn(true);
+        when(service.ready(any())).thenReturn(true);
         AuctionMenus menus = mock(AuctionMenus.class);
         when(menus.bids(player)).thenThrow(new IllegalStateException("broken menu"));
         ServicesManager services = mock(ServicesManager.class);
@@ -142,6 +175,7 @@ class GuiManagerTest {
         when(currencies.scale(AuctionCurrency.MONEY)).thenReturn(OptionalInt.of(2));
         AuctionService service = mock(AuctionService.class);
         when(service.allowed(any(), any())).thenReturn(true);
+        when(service.ready(any())).thenReturn(true);
         MessageManager messages = mock(MessageManager.class);
         GuiManager manager = new GuiManager(null, service, config, null, null, messages, null, currencies, null, null);
         return new QuickSell(manager, service, messages, player, item, config);

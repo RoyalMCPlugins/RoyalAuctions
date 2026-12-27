@@ -66,6 +66,24 @@ class SearchBrowseTest {
         return db.getListing(l.id()).orElseThrow().enchantmentIndex();
     }
 
+    @Test void sellersAreFoundByNameWithoutTheServerKnowingThem() throws Exception {
+        Listing sold = seed("Sword", "", ListingStatus.SOLD, new byte[]{1});
+        assertNull(db.activeSellerNamed("Seller"), "nothing of theirs to show");
+        Listing first = seed("Sword", "");
+        assertEquals(new AuctionDatabase.KnownPlayer(first.sellerId(), "Seller"), db.activeSellerNamed("sELLER"));
+        assertNull(db.activeSellerNamed("Sell"));
+        assertNull(db.activeSellerNamed("%"));
+
+        assertEquals(java.util.Set.of(sold.sellerId(), first.sellerId()), db.playersNamed("seller"));
+        assertEquals(java.util.Set.of(), db.playersNamed("Bidder"));
+        UUID bidder = UUID.randomUUID();
+        try (var c = connection(); var st = c.createStatement()) {
+            st.executeUpdate("INSERT INTO ra_bids(listing_id,bidder_id,bidder_name,amount,created_at) VALUES ('"
+                    + first.id() + "','" + bidder + "','Bidder',5,1)");
+        }
+        assertEquals(java.util.Set.of(bidder), db.playersNamed("BIDDER"));
+    }
+
     @Test void translatedItemNames() throws Exception {
         seed("Diamond helmet", "");
         seed("Iron helmet", "");

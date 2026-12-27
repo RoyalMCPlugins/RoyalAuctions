@@ -79,7 +79,7 @@ public final class PendingPayments {
                 try {
                     guard.report(recipient, player.getName(), action, amount, true, counterparty,
                             counterparty == null ? null : Bukkit.getOfflinePlayer(counterparty).getName(),
-                            itemName);
+                            itemName, null, null);
                 } catch (RuntimeException auditFailure) {
                     logger.log(Level.WARNING, "Payment succeeded but audit failed: " + id, auditFailure);
                 }

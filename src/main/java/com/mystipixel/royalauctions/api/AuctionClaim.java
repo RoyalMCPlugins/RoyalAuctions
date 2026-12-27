@@ -17,4 +17,9 @@ public interface AuctionClaim {
 
     /** Epoch milliseconds. */
     long createdAt();
+
+    /** The RoyalSkyblock profile it belongs to, and can only be claimed on; null on a server without profiles. */
+    default UUID profile() {
+        return null;
+    }
 }

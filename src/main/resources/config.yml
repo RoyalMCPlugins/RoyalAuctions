@@ -47,7 +47,7 @@ listings:
   default-duration-hours: 24
   # Default type a new listing opens as: BIN (buy-it-now) or AUCTION (bidding).
   default-type: BIN
-  # Maximum active listings a player may have at once (-1 = unlimited).
+  # Maximum active listings a player may have at once (-1 = unlimited). With RoyalSkyblock: on each profile.
   # The permission royalauctions.limit.<n> overrides this (the highest one a
   # player has wins), and royalauctions.limit.unlimited removes the cap.
   max-per-player: 7
