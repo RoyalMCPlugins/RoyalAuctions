@@ -1,3 +1,11 @@
+## 2026.52.5 - 2026-12-27
+
+### Before you update
+- Nothing to do. No settings or database tables change.
+
+### Fixes
+- With RoyalItems 2026.52.2 or newer, items in the auction menus show the RoyalItems lines above the price lines, also when RoyalItems doesn't write them on the item.
+
 ## 2026.52.4 - 2026-12-27
 
 ### Before you update
