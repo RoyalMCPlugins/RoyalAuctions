@@ -1,6 +1,7 @@
 package com.mystipixel.royalauctions.gui;
 
 import com.mystipixel.royalauctions.util.Text;
+import com.mystipixel.royalcommon.hooks.RoyalItemsCheck;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
@@ -14,6 +15,7 @@ public final class GuiUtil {
 
     // GUI rendering is main-thread only, so a shared formatter is fine.
     private static final DecimalFormat COMMA = new DecimalFormat("#,##0.##");
+    private static final RoyalItemsCheck ROYAL_ITEMS = new RoyalItemsCheck();
 
     private GuiUtil() {
     }
@@ -48,7 +50,9 @@ public final class GuiUtil {
         return button(material, " ", List.of());
     }
 
+    /** A copy of {@code item} for a menu, as players see it, with {@code extra} under its own lore. */
     public static ItemStack appendLore(ItemStack item, List<String> extra) {
+        item = ROYAL_ITEMS.icon(item);
         ItemMeta meta = item.getItemMeta();
         if (meta == null) {
             return item;
