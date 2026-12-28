@@ -1,3 +1,16 @@
+## 2026.52.4 - 2026-12-27
+
+### Before you update
+- Back up `plugins/RoyalAuctions/` and your database, as before any update. This version changes no database tables.
+- **If `storage.type` is `MARIADB`:** older versions didn't know that word and kept the auction house in the local file (`auctions.db`). **From this version the server uses the database**, so listings from the file won't be there. To go on with the file, set `storage.type: SQLITE` before you start the new version. If you use the database and later go back to an older version, write `MYSQL` there first, or it uses the file again. The console tells you when a local file is still there. `MYSQL` and `SQLITE` work as before.
+
+### Features
+- `MARIADB` works as a storage type and means the same as `MYSQL`.
+- The console names categories that have no button in `/ah`, because `gui/browse.yml` has fewer `category-slots` than there are categories.
+
+### Fixes
+- An unknown `storage.type` is named in the console. The server then uses SQLite until it is fixed, as before.
+
 ## 2026.52.3 - 2026-12-26
 
 ### Before you update
