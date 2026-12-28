@@ -70,8 +70,8 @@ public final class AuctionDatabase {
     }
 
     public void init() throws SQLException {
-        String rawType = config.getString("type", "SQLITE").toUpperCase(java.util.Locale.ROOT);
-        this.type = "MYSQL".equals(rawType) ? Type.MYSQL : Type.SQLITE;
+        File sqliteFile = new File(dataFolder, config.getString("sqlite-file", "auctions.db"));
+        this.type = typeOf(config.getString("type", "SQLITE"), sqliteFile, logger);
 
         HikariConfig hikari = new HikariConfig();
         hikari.setPoolName("RoyalAuctions");
@@ -94,9 +94,8 @@ public final class AuctionDatabase {
             if (!dataFolder.exists() && !dataFolder.mkdirs()) {
                 logger.warning("Could not create plugin data folder: " + dataFolder);
             }
-            File db = new File(dataFolder, config.getString("sqlite-file", "auctions.db"));
             registerDriver("org.sqlite.JDBC");
-            hikari.setJdbcUrl("jdbc:sqlite:" + db.getAbsolutePath());
+            hikari.setJdbcUrl("jdbc:sqlite:" + sqliteFile.getAbsolutePath());
             hikari.setDriverClassName("org.sqlite.JDBC");
             // SQLite is a single-writer engine; one pooled connection + WAL avoids SQLITE_BUSY.
             hikari.setMaximumPoolSize(1);
@@ -120,6 +119,33 @@ public final class AuctionDatabase {
             throw e;
         }
         logger.info("Connected to " + type + " storage.");
+    }
+
+    /** {@code storage.type}; mariadb is the same as mysql, and anything unknown stays on SQLite with an error. */
+    static Type typeOf(String raw, File sqliteFile, Logger logger) {
+        String type = raw.trim().toUpperCase(Locale.ROOT);
+        switch (type) {
+            case "MYSQL" -> {
+                return Type.MYSQL;
+            }
+            case "MARIADB" -> {
+                if (sqliteFile.exists()) {
+                    // versions up to 2026.52.3 used the file without a word when they read MARIADB
+                    logger.warning("storage.type is MARIADB, so the auction house is kept in that database. "
+                            + sqliteFile.getName() + " in this folder is not read any more. If your listings are"
+                            + " missing, they are in that file: set storage.type to SQLITE to go on using it.");
+                }
+                return Type.MYSQL;
+            }
+            case "SQLITE" -> {
+                return Type.SQLITE;
+            }
+            default -> {
+                logger.severe("storage.type '" + raw + "' is not a storage type: use SQLITE, MYSQL or MARIADB."
+                        + " Using SQLITE (" + sqliteFile.getName() + ") until it is fixed.");
+                return Type.SQLITE;
+            }
+        }
     }
 
     // Servers sharing a MySQL database that start together take turns here; the second finds nothing to do.
